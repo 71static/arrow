@@ -1,0 +1,87 @@
+# Arrow — language specification (v0.4)
+
+Arrow is an AI-native design-system language. It encodes a design system's **semantic intent, usage rules, and component grammar** in a form that is readable by humans, compact for an LLM, and deterministic to enforce.
+
+> **Design goals**
+>
+> 1. **Obvious to a human** at a glance — reads like documentation.
+> 2. **Cheap and unambiguous for a model** — small token budget, explicit constraints.
+> 3. **Deterministic to parse and enforce** — line-oriented, no whitespace ambiguity.
+> 4. **Builds on the standard** — token _values_ come from W3C DTCG; Arrow never re-defines them.
+
+## Relationship to DTCG
+
+DTCG standardises the _exchange format for token values_ and intentionally leaves out usage rules, semantic intent, and component relationships. Arrow is the layer above: an `.arrow` file `uses tokens` a DTCG file and references its values by path (`{color.blue.60}`), then adds meaning, rules, and components on top.
+
+## File structure
+
+An `.arrow` file is UTF-8, line-oriented. `#` begins a comment; blank lines are ignored.
+
+```
+arrow "<Name>" v<version>           # required header
+uses tokens "<path-to-dtcg.json>"   # values source (relative to this file)
+
+color:                              # semantic intents
+  <intent> -> {<dtcg.ref>} : "<meaning>"  [!<flag> ...]
+
+space: <n> <n> …                    # spacing scale (px)
+type:  <n> <n> …                    # type scale (px)
+
+radius:                             # named radii
+  <name> -> <px>   <name> -> <px>
+
+rule <id> : "<description>"  [(advisory)]   # activate a guardrail
+
+component <Name>:                   # component grammar
+  intent   "<what it is for>"
+  variants <a> <b> <c>
+  maps     <prop>=<intent|token> …
+  must
+    - "<constraint>"
+  never
+    - "<constraint>"
+```
+
+- **Intents** map a semantic name to a DTCG value and a one-line meaning. `!`-flags (e.g. `!never-decorative`) annotate intent for humans and future semantic rules.
+- **Scales** (`space`, `type`) are whitespace-separated integers (px). Values used in UI must be members.
+- **Radius** maps names to px; `border-radius` must be a named value.
+- **Rules** are _activated and described_ in the file; their _checks_ are implemented by the engine (like ESLint config vs. plugin). Unknown rule ids are ignored.
+
+## Compile targets
+
+| Target                       | Status  | Purpose                                                         |
+| ---------------------------- | ------- | --------------------------------------------------------------- |
+| **Agent context** (markdown) | ✅ v0.1 | The compact block served to an AI agent before it generates UI. |
+| **DTCG export**              | 🔜      | Round-trip the value layer back to standard tokens.             |
+| **CSS variables / TS theme** | 🔜      | Emit `--color-*`, `--space-*` for the runtime.                  |
+
+## Rule catalog (v0.4)
+
+| Rule               | Severity | Checks                                                                    |
+| ------------------ | -------- | ------------------------------------------------------------------------- |
+| `no-raw-color`     | error    | No hex literals in UI; must use a `color.*` intent.                       |
+| `spacing-step`     | error    | `padding`/`margin`/`gap`/`inset` values must be on the `space` scale.     |
+| `type-scale`       | error    | `font-size` must be on the `type` scale.                                  |
+| `radius-step`      | error    | `border-radius` must be a named `radius`.                                 |
+| `no-raw-component` | error    | No raw HTML element that a defined component already covers.              |
+| `action-once`      | advisory | At most one primary action per view.                                      |
+| `error-intent`     | advisory | `color.error` only on destructive/validation UI (semantic; LLM-assisted). |
+
+References (`var(--space-12)`, `theme(space.4)`, `color.action`, `tokens.*`) are recognised as on-system and never flagged.
+
+## MCP interface
+
+An Arrow server exposes three tools over stdio (newline-delimited JSON-RPC 2.0):
+
+| Tool                   | Returns                                                                                      |
+| ---------------------- | -------------------------------------------------------------------------------------------- |
+| `get_design_context()` | The compiled agent context (intents + scales + radius + components + rules).                 |
+| `resolve_color(value)` | The nearest semantic intent for a hex.                                                       |
+| `validate(code)`       | Structured `violations[]` with `{rule, severity, line, column, found, message, suggestion}`. |
+
+The intended loop: the agent calls `get_design_context` **before** generating and `validate` **after**; the same engine also runs in CI as a post-hoc gate, so enforcement does not depend on the agent cooperating.
+
+## Versioning & non-goals
+
+- **Stability:** v0.x is a draft; the grammar may still change. The header carries a _system_ version, not the language version.
+- **Non-goals (v0.x):** authoring UI, value definition (DTCG's job), runtime theming, and fuzzy/semantic rule checking (planned, LLM-assisted).

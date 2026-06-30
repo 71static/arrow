@@ -1,0 +1,46 @@
+name: 'Arrow — design-system drift check'
+description: 'Validate AI-generated UI against your Arrow design system and annotate the PR with violations.'
+author: '71static'
+branding:
+  icon: 'target'
+  color: 'yellow'
+
+inputs:
+  globs:
+    description: 'Files or globs to check.'
+    required: false
+    default: 'src/**/*.{tsx,jsx,ts,css}'
+  version:
+    description: 'Version of the arrow71 CLI to run (npm dist-tag or version).'
+    required: false
+    default: 'latest'
+  working-directory:
+    description: 'Directory to run Arrow in (where arrow.config.json lives).'
+    required: false
+    default: '.'
+  fail-on:
+    description: "Fail the job on: 'error' (default), 'advisory' (any violation), or 'never'."
+    required: false
+    default: 'error'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Setup Node
+      uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+
+    - name: Run Arrow
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        npx -y "arrow71@${{ inputs.version }}" check "${{ inputs.globs }}" --json \
+          > "$RUNNER_TEMP/arrow.json" 2> "$RUNNER_TEMP/arrow.err" || true
+
+    - name: Annotate & summarize
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        FAIL_ON: ${{ inputs.fail-on }}
+      run: node "$GITHUB_ACTION_PATH/annotate.mjs" "$RUNNER_TEMP/arrow.json" "$RUNNER_TEMP/arrow.err"

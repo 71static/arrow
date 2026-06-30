@@ -1,0 +1,96 @@
+# Arrow → keeps AI-generated UI on your design system
+
+**Arrow** is an AI-native design-system source of truth. AI coding agents (Cursor, Claude Code, Windsurf) write most UI now — and they drift. Arrow is the fixed point they read over MCP and **can't drift from**: it encodes your system's _intent, usage rules, and component grammar_, serves them to agents before they generate, and **validates** whatever they generate — in the editor and in CI.
+
+> _The source of truth your AI can't drift from._ — a **71static** product.
+
+Arrow sits **on top of W3C DTCG tokens**. DTCG standardises token _values_; Arrow adds the layer DTCG leaves out: meaning, rules, and component grammar.
+
+```
+.arrow + DTCG values ──parse──▶ model ──compile──▶ agent context (MCP)
+                                  │
+                                  └──────────────▶ validate(code) ──▶ violations + fixes
+```
+
+## Status
+
+**v0.5 · Phase 2.** Everything from Phase 1 (CLI, full rule catalog, DTCG, MCP server) plus the stickiness layer: a **GitHub Action** that annotates PRs and fails on drift, **baseline mode** (enforce new code, ignore existing debt), inline disable-comments, per-rule severity config, `check --staged` for pre-commit hooks, and a VS Code/Cursor extension scaffold. pnpm + turborepo, green CI. By **71static**.
+
+## Use it (Node ≥ 22.6)
+
+```bash
+npx arrow71 init                              # import tokens/Tailwind → design.arrow + arrow.config.json
+npx arrow71 check "src/**/*.{tsx,jsx,css}"    # catch drift; non-zero exit in CI
+npx arrow71 fix "src/**/*.tsx"                # apply safe autofixes
+npx arrow71 context                           # print the agent context to paste anywhere
+npx arrow71 mcp install cursor                # wire the MCP server into your agent
+```
+
+Full walkthrough: [`apps/docs/quickstart.md`](apps/docs/quickstart.md).
+
+## Develop this repo
+
+```bash
+corepack enable && pnpm install
+pnpm build && pnpm test
+pnpm demo                # validate a drifting AI snippet against the example system
+```
+
+## The CLI (`arrow`)
+
+| Command                | What it does                                                         | Status  |
+| ---------------------- | -------------------------------------------------------------------- | ------- |
+| `arrow init`           | detect DTCG/Tailwind tokens → starter `.arrow` + `arrow.config.json` | working |
+| `arrow check <glob>`   | validate; human output locally, machine output + exit code for CI    | working |
+| `arrow fix <glob>`     | apply safe autofixes (off-scale → nearest, hex → matching intent)    | working |
+| `arrow baseline`       | snapshot existing violations so `check` reports only new drift       | working |
+| `arrow explain [rule]` | what a rule means + how to fix                                       | working |
+| `arrow context`        | print the compiled agent context                                     | working |
+| `arrow mcp install`    | write the MCP server config for Cursor / Claude                      | working |
+
+## The MCP loop
+
+The server exposes three tools — `get_design_context()`, `resolve_color(value)`, `validate(code)`. An agent calls `get_design_context` **before** generating and `validate` **after**; the same engine runs in CI as a post-hoc gate, so enforcement never depends on the agent cooperating.
+
+## CI & pre-commit
+
+Run Arrow on every PR with the GitHub Action — it annotates the changed lines and fails on error-level drift, even if the agent ignored the context:
+
+```yaml
+# .github/workflows/arrow.yml
+name: Arrow
+on: pull_request
+jobs:
+  arrow:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: 71static/arrow/action@v1
+        with: { fail-on: error }
+```
+
+Pre-commit with `arrow check --staged` (husky/lint-staged). Adopting on a messy repo? Run `arrow baseline` once and only **new** drift is reported. Details: [`apps/docs/ci.md`](apps/docs/ci.md).
+
+## Docs
+
+- [Quickstart](apps/docs/quickstart.md) — first violation in five minutes
+- [Rule catalog](apps/docs/rules.md) · [CI & pre-commit](apps/docs/ci.md) · [Config & baseline](apps/docs/config.md)
+- [MCP setup](apps/docs/mcp.md) · [Language spec](SPEC.md)
+
+## Monorepo layout
+
+| Path            | What                                                |
+| --------------- | --------------------------------------------------- |
+| `packages/core` | `@arrow71/core` — parse · compile · validate engine |
+| `packages/cli`  | `arrow71` — the `arrow` command                     |
+| `packages/mcp`  | `@arrow71/mcp` — MCP server                         |
+| `action/`       | the GitHub Action (`71static/arrow/action@v1`)      |
+| `apps/vscode`   | VS Code / Cursor extension (scaffold)               |
+| `apps/docs`     | product docs (quickstart, rules, ci, config, mcp)   |
+| `apps/site`     | the arrow71.dev product landing page (static)       |
+| `apps/waitlist` | a waitlist page (static, deploy-anywhere)           |
+| `examples/`     | a worked `.arrow` system + good/bad AI snippets     |
+
+## License & model
+
+The core is **Apache-2.0** (`LICENSE` + `NOTICE`). The hosted layer — **Arrow Cloud** (private registries, drift analytics, governance) — is the commercial product. The open-core boundary is one rule: **free is single-player and local; paid is multiplayer and hosted.**

@@ -1,0 +1,7 @@
+{
+  "color": {
+    "blue": { "60": { "$value": "#2b6cff", "$type": "color" } },
+    "red": { "60": { "$value": "#e5484d", "$type": "color" } },
+    "slate": { "90": { "$value": "#1a1f2b", "$type": "color" } }
+  }
+}

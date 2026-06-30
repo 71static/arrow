@@ -1,0 +1,56 @@
+{
+  "name": "arrow-vscode",
+  "displayName": "Arrow — design-system drift",
+  "description": "Inline diagnostics + quick-fix that keep AI-generated UI on your design system.",
+  "version": "0.1.0",
+  "publisher": "71static",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/71static/arrow",
+    "directory": "apps/vscode"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Linters"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "arrow.fixDocument",
+        "title": "Arrow: Fix current file"
+      }
+    ],
+    "configuration": {
+      "title": "Arrow",
+      "properties": {
+        "arrow.systemPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the .arrow system (relative to the workspace). Defaults to arrow.config.json."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsup src/extension.ts --format cjs --external vscode --no-splitting --out-dir dist",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "package": "vsce package"
+  },
+  "dependencies": {
+    "@arrow71/core": "^0.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.90.0",
+    "tsup": "^8.0.0",
+    "typescript": "^6.0.0",
+    "@vscode/vsce": "^3.0.0"
+  }
+}

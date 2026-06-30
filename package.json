@@ -1,0 +1,25 @@
+{
+  "name": "arrow-monorepo",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.9.0",
+  "engines": {
+    "node": ">=22.6"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "test": "turbo run test",
+    "typecheck": "turbo run typecheck",
+    "lint": "prettier --check \"**/*.{ts,tsx,js,mjs,cjs,json,md,yml,yaml,html,css}\"",
+    "format": "prettier --write \"**/*.{ts,tsx,js,mjs,cjs,json,md,yml,yaml,html,css}\"",
+    "format:check": "prettier --check \"**/*.{ts,tsx,js,mjs,cjs,json,md,yml,yaml,html,css}\"",
+    "dev": "turbo run dev",
+    "demo": "turbo run build && node packages/cli/dist/index.js check examples/bad-snippet.tsx --system examples/acme.arrow"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "prettier": "^3.9.0",
+    "turbo": "^2.10.0",
+    "typescript": "^6.0.0"
+  }
+}

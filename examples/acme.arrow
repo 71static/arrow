@@ -1,0 +1,30 @@
+arrow "Acme" v1
+uses tokens "tokens.dtcg.json"
+# A worked example system. Color values reference the DTCG file by path.
+
+color:
+  action -> {color.blue.60}  : "primary action"                !never-decorative
+  error  -> {color.red.60}   : "destructive / validation only"
+  text   -> {color.slate.90} : "default body text"
+
+space: 0 2 4 8 12 16 24 32 48 64   # px scale
+type:  12 14 16 20 24 32 48        # px scale
+
+radius:
+  sm -> 4   md -> 8   lg -> 16
+
+rule no-raw-color   : "no hex literals; use a color intent"
+rule spacing-step   : "spacing must be on the scale"
+rule type-scale     : "font-size must be on the type scale"
+rule radius-step    : "border-radius must be a named radius"
+rule no-raw-component : "use components, not raw HTML"
+rule action-once    : "one primary action per view" (advisory)
+
+component Button:
+  intent   "the primary action trigger"
+  variants primary secondary ghost
+  maps     tone=action
+  must
+    - "use variant, never a raw <button>"
+  never
+    - "set background to a raw color"

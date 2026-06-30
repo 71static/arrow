@@ -1,0 +1,44 @@
+{
+  "name": "arrow71",
+  "version": "0.5.0",
+  "description": "Arrow CLI — keep AI-generated UI on your design system. Provides the `arrow` command.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "arrow": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "dev": "node --experimental-strip-types src/index.ts"
+  },
+  "dependencies": {
+    "@arrow71/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^6.0.0"
+  },
+  "keywords": [
+    "design-system",
+    "design-tokens",
+    "ai",
+    "mcp",
+    "linter",
+    "cursor",
+    "claude-code",
+    "dtcg"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/71static/arrow",
+    "directory": "packages/cli"
+  }
+}
