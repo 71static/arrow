@@ -14,7 +14,7 @@ Arrow sits **on top of W3C DTCG tokens**. DTCG standardises token _values_; Arro
 
 ## Status
 
-**v0.5 · Phase 2.** Everything from Phase 1 (CLI, full rule catalog, DTCG, MCP server) plus the stickiness layer: a **GitHub Action** that annotates PRs and fails on drift, **baseline mode** (enforce new code, ignore existing debt), inline disable-comments, per-rule severity config, `check --staged` for pre-commit hooks, and a VS Code/Cursor extension scaffold. pnpm + turborepo, green CI. By **71static**.
+**v0.6 · Phase 2+.** Everything from Phase 1 (CLI, full rule catalog, DTCG, MCP server) plus the stickiness layer: a **GitHub Action** that annotates PRs and fails on drift, **baseline mode** (enforce new code, ignore existing debt), inline disable-comments, per-rule severity config, `check --staged` for pre-commit hooks, and a VS Code/Cursor extension scaffold — and now the **Arrow Cloud client**: `arrow login` / `arrow publish`, remote `@org/system` resolution with an offline content-hash cache, and opt-in drift analytics. Validation is comment-masked (commented-out code can't trip rules), and a CI check that fails to run always fails the job. pnpm + turborepo. By **71static**.
 
 ## Use it (Node ≥ 22.6)
 
@@ -47,6 +47,10 @@ pnpm demo                # validate a drifting AI snippet against the example sy
 | `arrow explain [rule]` | what a rule means + how to fix                                       | working |
 | `arrow context`        | print the compiled agent context                                     | working |
 | `arrow mcp install`    | write the MCP server config for Cursor / Claude                      | working |
+| `arrow login/logout`   | store an Arrow Cloud token (`~/.arrow`, or `ARROW_TOKEN` in CI)      | working |
+| `arrow publish`        | push the local system to the registry as `@org/system`               | working |
+
+Point `arrow.config.json` at `{ "system": "@org/system" }` and `check`/`context`/the Action resolve it from the registry — cached by content hash, offline-safe. See [`apps/docs/cloud.md`](apps/docs/cloud.md).
 
 ## The MCP loop
 
@@ -75,7 +79,7 @@ Pre-commit with `arrow check --staged` (husky/lint-staged). Adopting on a messy 
 
 - [Quickstart](apps/docs/quickstart.md) — first violation in five minutes
 - [Rule catalog](apps/docs/rules.md) · [CI & pre-commit](apps/docs/ci.md) · [Config & baseline](apps/docs/config.md)
-- [MCP setup](apps/docs/mcp.md) · [Language spec](SPEC.md)
+- [MCP setup](apps/docs/mcp.md) · [Arrow Cloud](apps/docs/cloud.md) · [Language spec](SPEC.md)
 
 ## Monorepo layout
 

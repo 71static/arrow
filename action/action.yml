@@ -18,6 +18,17 @@ inputs:
     description: 'Directory to run Arrow in (where arrow.config.json lives).'
     required: false
     default: '.'
+  token:
+    description: >-
+      Arrow Cloud token (sets ARROW_TOKEN). Needed to resolve a private
+      @org/system and to report drift analytics. Pass it from a secret:
+      token: ${{ secrets.ARROW_TOKEN }}
+    required: false
+    default: ''
+  host:
+    description: 'Arrow Cloud host override (sets ARROW_HOST). Default: https://arrow71.dev'
+    required: false
+    default: ''
   fail-on:
     description: >-
       Fail the job on: 'error' (default), 'advisory' (any violation), or 'never'.
@@ -38,6 +49,9 @@ runs:
     - name: Run Arrow
       shell: bash
       working-directory: ${{ inputs.working-directory }}
+      env:
+        ARROW_TOKEN: ${{ inputs.token }}
+        ARROW_HOST: ${{ inputs.host }}
       run: |
         ec=0
         npx -y "arrow71@${{ inputs.version }}" check "${{ inputs.globs }}" --json \

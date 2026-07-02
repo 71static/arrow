@@ -1,6 +1,6 @@
 {
   "name": "arrow71",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Arrow CLI — keep AI-generated UI on your design system. Provides the `arrow` command.",
   "license": "Apache-2.0",
   "type": "module",

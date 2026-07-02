@@ -19,6 +19,21 @@ import {
   type Severity,
 } from '@arrow71/core';
 import { expandBraces, globToRegExp } from './glob.ts';
+import {
+  arrowHome,
+  clearCredentials,
+  CloudError,
+  DEFAULT_HOST,
+  formatHandle,
+  parseHandle,
+  publishRemote,
+  repoMeta,
+  resolveAuth,
+  resolveRemote,
+  saveCredentials,
+  sendIngest,
+  type IngestPayload,
+} from './cloud.ts';
 
 /* ─────────────────────────────── args ───────────────────────────────── */
 
@@ -37,6 +52,11 @@ interface Args {
   baseline?: string;
   help: boolean;
   version: boolean;
+  // cloud
+  to?: string;
+  visibility?: 'public' | 'private';
+  token?: string;
+  host?: string;
 }
 
 function parseArgs(argv: string[]): Args {
@@ -66,6 +86,14 @@ function parseArgs(argv: string[]): Args {
     else if (t === '--out') a.out = argv[++i];
     else if (t === '--tailwind') a.tailwind = argv[++i];
     else if (t === '--tokens') a.tokens = argv[++i];
+    else if (t === '--to') a.to = argv[++i];
+    else if (t === '--token') a.token = argv[++i];
+    else if (t === '--host') a.host = argv[++i];
+    else if (t === '--visibility') {
+      const v = argv[++i];
+      if (v !== 'public' && v !== 'private') fail('--visibility must be public or private');
+      a.visibility = v;
+    }
     else if (t.startsWith('-')) fail(`unknown flag: ${t}`);
     else if (a.command === '') a.command = t;
     else a.positionals.push(t);
@@ -84,13 +112,24 @@ usage:
   arrow context                                      print the compiled agent context
   arrow explain [rule]                               explain a rule (or list all)
   arrow mcp [install cursor|claude]                  print or install the MCP server config
+  arrow login [--host <url>] [--token <token>]       store an Arrow Cloud token (in ~/.arrow)
+  arrow logout                                       remove the stored credentials
+  arrow publish [--to @org/system] [--system <file>] publish the local system to the registry
   arrow --version | --help
 
 options:
-  --system <file>     path to the .arrow system (else arrow.config.json → "system")
+  --system <ref>      path to the .arrow system, or a registry handle like @org/system
+                      (else arrow.config.json → "system")
   --staged            check only git-staged files (for pre-commit hooks)
   --no-baseline       ignore .arrow-baseline.json
   --baseline <file>   use a specific baseline file
+  --token / --host    Arrow Cloud credentials for this invocation
+  --visibility <v>    public|private — first publish of a new system only
+
+cloud (all opt-in):
+  "system": "@org/system" in arrow.config.json resolves from the registry
+  (cached offline by content hash). ARROW_TOKEN / ARROW_HOST override the
+  stored login; "analytics": false disables check-run ingest.
 
 a 71static product · https://github.com/71static/arrow`;
 
@@ -112,11 +151,17 @@ interface Loaded {
   tokens: Tokens | undefined;
   systemPath: string;
   rules: Record<string, Severity | 'off'>;
+  /** set when the system was resolved from the registry (drives analytics) */
+  remote?: { slug: string; version: string };
 }
 
 interface ArrowConfig {
   system?: string;
   rules?: Record<string, Severity | 'off'>;
+  /** registry handle `arrow publish` pushes to, e.g. "@acme/web" */
+  publish?: string;
+  /** set false to disable check-run analytics even when a token is present */
+  analytics?: boolean;
 }
 
 function loadConfig(): ArrowConfig {
@@ -129,11 +174,37 @@ function loadConfig(): ArrowConfig {
   }
 }
 
-function loadSystem(explicit: string | undefined): Loaded {
+async function loadSystem(explicit: string | undefined, flags?: Args): Promise<Loaded> {
   const cfg = loadConfig();
-  const path = explicit ?? cfg.system;
-  if (!path)
+  const ref = explicit ?? cfg.system;
+  if (!ref)
     fail('no system. run `arrow init`, pass --system <file.arrow>, or add it to arrow.config.json');
+
+  // Registry handle → resolve remotely (content-hash cached, offline-safe).
+  if (ref.startsWith('@')) {
+    const handle = parseHandle(ref);
+    if (!handle) fail(`invalid registry handle: ${ref} (expected @org/system or @org/system@1)`);
+    const { host, token } = resolveAuth(flags);
+    try {
+      const { body, offline } = await resolveRemote(handle, { host, token });
+      if (offline)
+        err(`arrow: offline — using the cached ${body.system}@${body.version} (${body.contentHash.slice(0, 12)}…)`);
+      const tokens: Tokens = {};
+      for (const [k, v] of Object.entries(body.tokens ?? {})) tokens[k] = String(v);
+      return {
+        system: parse(body.arrowSource),
+        tokens,
+        systemPath: ref,
+        rules: cfg.rules ?? {},
+        remote: { slug: body.system, version: body.version },
+      };
+    } catch (e) {
+      if (e instanceof CloudError) fail(e.hint ? `${e.message}\n       ${e.hint}` : e.message);
+      throw e;
+    }
+  }
+
+  const path = ref;
   if (!existsSync(path)) fail(`system file not found: ${path}`);
 
   const system = parse(readFileSync(path, 'utf8'));
@@ -285,8 +356,9 @@ function applyBaseline(
 
 /* ────────────────────────────── commands ────────────────────────────── */
 
-function cmdCheck(args: Args): number {
-  const { system, tokens, rules } = loadSystem(args.system);
+async function cmdCheck(args: Args): Promise<number> {
+  const loaded = await loadSystem(args.system, args);
+  const { system, tokens, rules } = loaded;
   const files = args.staged ? stagedFiles() : collectFiles(args.positionals);
   if (files.length === 0) {
     if (args.staged) {
@@ -335,11 +407,49 @@ function cmdCheck(args: Args): number {
       `\narrow: ${errors} error(s), ${results.length - errors} advisory in ${byFile.size} file(s)${base}.`,
     );
   }
+
+  // Drift analytics — counts + rule ids only, never source. Opt-in (a token
+  // must exist), capped at 2s, and never able to change the exit code.
+  await maybeIngest(loaded, args, { files: files.length, results, suppressed });
+
   return results.some((r) => r.v.severity === 'error') ? 1 : 0;
 }
 
-function cmdFix(args: Args): number {
-  const { system, tokens } = loadSystem(args.system);
+async function maybeIngest(
+  loaded: Loaded,
+  args: Args,
+  stats: { files: number; results: Array<{ file: string; v: Violation }>; suppressed: number },
+): Promise<void> {
+  const cfg = loadConfig();
+  if (cfg.analytics === false) return;
+  // Remote systems report by default (that's the hosted product working);
+  // local-only setups must opt in with { "analytics": true }.
+  if (!loaded.remote && cfg.analytics !== true) return;
+  const { host, token } = resolveAuth(args);
+  if (!token) return;
+
+  const rules: Record<string, number> = {};
+  let errors = 0;
+  let advisories = 0;
+  for (const { v } of stats.results) {
+    rules[v.rule] = (rules[v.rule] ?? 0) + 1;
+    if (v.severity === 'error') errors += 1;
+    else advisories += 1;
+  }
+  const payload: IngestPayload = {
+    ...(loaded.remote ? { systemSlug: loaded.remote.slug, systemVersion: loaded.remote.version } : {}),
+    ...repoMeta(),
+    filesScanned: stats.files,
+    errorCount: errors,
+    advisoryCount: advisories,
+    baselinedCount: stats.suppressed,
+    rules,
+  };
+  await sendIngest(payload, { host, token });
+}
+
+async function cmdFix(args: Args): Promise<number> {
+  const { system, tokens } = await loadSystem(args.system, args);
   const files = collectFiles(args.positionals);
   if (files.length === 0) fail('no files matched. e.g. `arrow fix "src/**/*.tsx"`');
 
@@ -360,8 +470,8 @@ function cmdFix(args: Args): number {
   return 0;
 }
 
-function cmdBaseline(args: Args): number {
-  const { system, tokens, rules } = loadSystem(args.system);
+async function cmdBaseline(args: Args): Promise<number> {
+  const { system, tokens, rules } = await loadSystem(args.system, args);
   const files = collectFiles(args.positionals.length > 0 ? args.positionals : ['.']);
   if (files.length === 0) fail('no files matched to baseline.');
   const entries: Record<string, number> = {};
@@ -383,10 +493,119 @@ function cmdBaseline(args: Args): number {
   return 0;
 }
 
-function cmdContext(args: Args): number {
-  const { system, tokens } = loadSystem(args.system);
+async function cmdContext(args: Args): Promise<number> {
+  const { system, tokens } = await loadSystem(args.system, args);
   out(compileContext(system, tokens));
   return 0;
+}
+
+/* ─────────────────────────────── cloud ──────────────────────────────── */
+
+async function cmdLogin(args: Args): Promise<number> {
+  const host = (args.host ?? process.env.ARROW_HOST ?? DEFAULT_HOST).replace(/\/+$/, '');
+  let token = args.token ?? null;
+  if (!token) token = await promptSecret(`token for ${host} (dashboard → Tokens): `);
+  if (!token || !token.startsWith('arrow_')) {
+    fail(
+      'that does not look like an Arrow token (they start with arrow_). create one in the dashboard under Tokens.',
+    );
+  }
+  const path = saveCredentials({ host, token });
+  out(`arrow: logged in to ${host}`);
+  out(`credentials stored in ${path} — remove with \`arrow logout\``);
+  return 0;
+}
+
+function cmdLogout(): number {
+  out(
+    clearCredentials()
+      ? `arrow: logged out (removed ${join(arrowHome(), 'credentials.json')})`
+      : 'arrow: no stored credentials.',
+  );
+  return 0;
+}
+
+async function cmdPublish(args: Args): Promise<number> {
+  const cfg = loadConfig();
+  const target = args.to ?? cfg.publish;
+  if (!target)
+    fail(
+      'no publish target. pass --to @org/system or add { "publish": "@org/system" } to arrow.config.json',
+    );
+  const handle = parseHandle(target);
+  if (!handle) fail(`invalid publish target: ${target} (expected @org/system)`);
+  if (handle.version)
+    fail('a publish target cannot pin a version — the version comes from the .arrow header');
+
+  const sysPath =
+    args.system ?? (cfg.system && !cfg.system.startsWith('@') ? cfg.system : undefined);
+  if (!sysPath)
+    fail(
+      'pass --system <file.arrow> — the configured system is a registry handle; publish needs the local source',
+    );
+  if (!existsSync(sysPath)) fail(`system file not found: ${sysPath}`);
+  const arrowSource = readFileSync(sysPath, 'utf8');
+  const local = parse(arrowSource);
+
+  let dtcg: Tokens = {};
+  if (local.tokensPath) {
+    const tp = join(dirname(sysPath), local.tokensPath);
+    if (existsSync(tp)) {
+      try {
+        dtcg = flattenTokens(JSON.parse(readFileSync(tp, 'utf8')));
+      } catch {
+        err(`arrow: warning — could not parse tokens at ${tp}; publishing without values`);
+      }
+    } else {
+      err(`arrow: warning — tokens file not found: ${tp}; publishing without values`);
+    }
+  }
+
+  const { host, token } = resolveAuth(args);
+  if (!token) fail('not logged in. run `arrow login` or set ARROW_TOKEN (needs registry:write).');
+
+  try {
+    const res = await publishRemote(handle, {
+      arrowSource,
+      tokens: dtcg,
+      visibility: args.visibility,
+      host,
+      token,
+    });
+    const at = `${res.system}@${res.version}`;
+    const hash = `${res.contentHash.slice(0, 12)}…`;
+    if (!res.created) {
+      out(
+        `arrow: ${at} already has exactly this content (${hash}) — nothing to publish${res.isLatest ? '; it is latest' : ''}.`,
+      );
+    } else if (res.status === 'pending') {
+      out(`arrow: submitted ${at} for review (${hash}) — change review is on for this org.`);
+      out('an admin approves it in the dashboard; until then the last approved version serves.');
+    } else {
+      out(`arrow: published ${at} (${hash})${res.isLatest ? ' → latest' : ''}`);
+      out(`point repos at it with { "system": "${res.system}" } in arrow.config.json`);
+    }
+    return 0;
+  } catch (e) {
+    if (e instanceof CloudError) fail(e.hint ? `${e.message}\n       ${e.hint}` : e.message);
+    throw e;
+  }
+}
+
+/** Read a secret from the terminal without echoing it. */
+async function promptSecret(question: string): Promise<string> {
+  const { createInterface } = await import('node:readline');
+  return new Promise((resolve) => {
+    const rl = createInterface({ input: process.stdin, output: process.stderr, terminal: true });
+    process.stderr.write(question);
+    const mutable = rl as unknown as { _writeToOutput?: (s: string) => void };
+    mutable._writeToOutput = () => {};
+    rl.question('', (answer) => {
+      process.stderr.write('\n');
+      rl.close();
+      resolve(answer.trim());
+    });
+  });
 }
 
 function cmdExplain(args: Args): number {
@@ -698,7 +917,7 @@ function titleCase(s: string): string {
 
 /* ──────────────────────────────── main ──────────────────────────────── */
 
-function main(): void {
+async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   if (args.version) return out(`arrow ${VERSION}`);
   if (args.help || args.command === '') return out(HELP);
@@ -707,20 +926,26 @@ function main(): void {
     case 'init':
       return process.exit(cmdInit(args));
     case 'check':
-      return process.exit(cmdCheck(args));
+      return process.exit(await cmdCheck(args));
     case 'fix':
-      return process.exit(cmdFix(args));
+      return process.exit(await cmdFix(args));
     case 'baseline':
-      return process.exit(cmdBaseline(args));
+      return process.exit(await cmdBaseline(args));
     case 'context':
-      return process.exit(cmdContext(args));
+      return process.exit(await cmdContext(args));
     case 'explain':
       return process.exit(cmdExplain(args));
     case 'mcp':
       return process.exit(cmdMcp(args));
+    case 'login':
+      return process.exit(await cmdLogin(args));
+    case 'logout':
+      return process.exit(cmdLogout());
+    case 'publish':
+      return process.exit(await cmdPublish(args));
     default:
       fail(`unknown command: ${args.command}. run \`arrow --help\`.`);
   }
 }
 
-main();
+await main();
