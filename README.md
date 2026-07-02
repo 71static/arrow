@@ -87,8 +87,6 @@ Pre-commit with `arrow check --staged` (husky/lint-staged). Adopting on a messy 
 | `action/`       | the GitHub Action (`71static/arrow/action@v1`)      |
 | `apps/vscode`   | VS Code / Cursor extension (scaffold)               |
 | `apps/docs`     | product docs (quickstart, rules, ci, config, mcp)   |
-| `apps/site`     | the arrow71.dev product landing page (static)       |
-| `apps/waitlist` | a waitlist page (static, deploy-anywhere)           |
 | `examples/`     | a worked `.arrow` system + good/bad AI snippets     |
 
 ## License & model
