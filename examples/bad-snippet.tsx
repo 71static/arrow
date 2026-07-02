@@ -3,8 +3,8 @@ export function CTA() {
   return (
     <button
       style={{
-        background: '#2b6cff',
-        color: '#ffffff',
+        background: "#2b6cff",
+        color: "#ffffff",
         padding: 10,
         fontSize: 13,
         borderRadius: 5,

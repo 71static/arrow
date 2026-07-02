@@ -1,34 +1,34 @@
-name: 'Arrow — design-system drift check'
-description: 'Validate AI-generated UI against your Arrow design system and annotate the PR with violations.'
-author: '71static'
+name: "Arrow — design-system drift check"
+description: "Validate AI-generated UI against your Arrow design system and annotate the PR with violations."
+author: "71static"
 branding:
-  icon: 'target'
-  color: 'yellow'
+  icon: "target"
+  color: "yellow"
 
 inputs:
   globs:
-    description: 'Files or globs to check.'
+    description: "Files or globs to check."
     required: false
-    default: 'src/**/*.{tsx,jsx,ts,css}'
+    default: "src/**/*.{tsx,jsx,ts,css}"
   version:
-    description: 'Version of the arrow71 CLI to run (npm dist-tag or version).'
+    description: "Version of the arrow71 CLI to run (npm dist-tag or version)."
     required: false
-    default: 'latest'
+    default: "latest"
   working-directory:
-    description: 'Directory to run Arrow in (where arrow.config.json lives).'
+    description: "Directory to run Arrow in (where arrow.config.json lives)."
     required: false
-    default: '.'
+    default: "."
   token:
     description: >-
       Arrow Cloud token (sets ARROW_TOKEN). Needed to resolve a private
       @org/system and to report drift analytics. Pass it from a secret:
       token: ${{ secrets.ARROW_TOKEN }}
     required: false
-    default: ''
+    default: ""
   host:
-    description: 'Arrow Cloud host override (sets ARROW_HOST). Default: https://arrow71.dev'
+    description: "Arrow Cloud host override (sets ARROW_HOST). Default: https://arrow71.dev"
     required: false
-    default: ''
+    default: ""
   fail-on:
     description: >-
       Fail the job on: 'error' (default), 'advisory' (any violation), or 'never'.
@@ -36,15 +36,15 @@ inputs:
       matched, missing system, bad config) the job always fails, so a broken
       gate can never pass green.
     required: false
-    default: 'error'
+    default: "error"
 
 runs:
-  using: 'composite'
+  using: "composite"
   steps:
     - name: Setup Node
       uses: actions/setup-node@v4
       with:
-        node-version: '22'
+        node-version: "22"
 
     - name: Run Arrow
       shell: bash

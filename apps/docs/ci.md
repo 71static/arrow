@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: 71static/arrow/action@v1
         with:
-          globs: 'src/**/*.{tsx,jsx,ts,css}' # optional
+          globs: "src/**/*.{tsx,jsx,ts,css}" # optional
           fail-on: error # error | advisory | never
 ```
 

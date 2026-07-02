@@ -3,7 +3,7 @@
 The Arrow engine: pure functions over a `.arrow` design system.
 
 ```ts
-import { parse, compileContext, validate, resolveColor } from '@arrow71/core';
+import { parse, compileContext, validate, resolveColor } from "@arrow71/core";
 
 const system = parse(source); // .arrow text → model
 const context = compileContext(system); // model → agent context (markdown)

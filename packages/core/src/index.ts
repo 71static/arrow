@@ -7,11 +7,11 @@
  * testable and embeddable.
  */
 
-export const VERSION = '0.6.0';
+export const VERSION = "0.6.0";
 
 /* ─────────────────────────────── model ──────────────────────────────── */
 
-export type Severity = 'error' | 'advisory';
+export type Severity = "error" | "advisory";
 
 export interface ColorIntent {
   name: string;
@@ -71,7 +71,7 @@ export type Tokens = Record<string, string>;
 export interface ValidateOptions {
   tokens?: Tokens;
   /** per-rule override: 'error' | 'advisory' | 'off' (beats the .arrow declaration) */
-  rules?: Record<string, Severity | 'off'>;
+  rules?: Record<string, Severity | "off">;
 }
 
 /* ─────────────────────────────── parse ──────────────────────────────── */
@@ -84,8 +84,8 @@ const RULE_LINE = /^rule\s+(\S+)\s*:\s*"([^"]*)"\s*(\(advisory\))?/;
 
 export function parse(source: string): ArrowSystem {
   const system: ArrowSystem = {
-    name: 'Untitled',
-    version: '0',
+    name: "Untitled",
+    version: "0",
     colors: [],
     space: [],
     type: [],
@@ -94,13 +94,13 @@ export function parse(source: string): ArrowSystem {
     components: [],
   };
 
-  let section: 'color' | 'component' | 'radius' | null = null;
+  let section: "color" | "component" | "radius" | null = null;
   let current: ArrowComponent | null = null;
-  let sublist: 'must' | 'never' | null = null;
+  let sublist: "must" | "never" | null = null;
 
   for (const raw of source.split(/\r?\n/)) {
     const line = stripComment(raw);
-    if (line.trim() === '') continue;
+    if (line.trim() === "") continue;
 
     const header = line.match(HEADER);
     if (header) {
@@ -116,25 +116,25 @@ export function parse(source: string): ArrowSystem {
     }
 
     if (/^color:\s*$/.test(line)) {
-      section = 'color';
+      section = "color";
       sublist = null;
       continue;
     }
     if (/^radius:\s*$/.test(line)) {
-      section = 'radius';
+      section = "radius";
       sublist = null;
       continue;
     }
 
     const space = line.match(/^space:\s*([0-9 ]+)/);
     if (space) {
-      system.space = numbers(space[1] ?? '');
+      system.space = numbers(space[1] ?? "");
       section = null;
       continue;
     }
     const type = line.match(/^type:\s*([0-9 ]+)/);
     if (type) {
-      system.type = numbers(type[1] ?? '');
+      system.type = numbers(type[1] ?? "");
       section = null;
       continue;
     }
@@ -142,8 +142,8 @@ export function parse(source: string): ArrowSystem {
     const rule = line.match(RULE_LINE);
     if (rule) {
       system.rules.push({
-        id: rule[1] ?? '',
-        description: rule[2] ?? '',
+        id: rule[1] ?? "",
+        description: rule[2] ?? "",
         advisory: Boolean(rule[3]),
       });
       section = null;
@@ -152,34 +152,43 @@ export function parse(source: string): ArrowSystem {
 
     const comp = line.match(/^component\s+(\S+)\s*:/);
     if (comp) {
-      current = { name: comp[1] ?? 'Unknown', variants: [], maps: {}, must: [], never: [] };
+      current = {
+        name: comp[1] ?? "Unknown",
+        variants: [],
+        maps: {},
+        must: [],
+        never: [],
+      };
       system.components.push(current);
-      section = 'component';
+      section = "component";
       sublist = null;
       continue;
     }
 
-    if (section === 'color') {
+    if (section === "color") {
       const m = line.match(COLOR_LINE);
       if (m) {
         system.colors.push({
-          name: m[1] ?? '',
-          ref: m[2] ?? '',
-          meaning: m[3] ?? '',
-          flags: (m[4] ?? '').match(/!\S+/g) ?? [],
+          name: m[1] ?? "",
+          ref: m[2] ?? "",
+          meaning: m[3] ?? "",
+          flags: (m[4] ?? "").match(/!\S+/g) ?? [],
         });
       }
       continue;
     }
 
-    if (section === 'radius') {
+    if (section === "radius") {
       for (const m of line.matchAll(RADIUS_PAIR)) {
-        system.radius.push({ name: m[1] ?? '', px: Number.parseInt(m[2] ?? '', 10) });
+        system.radius.push({
+          name: m[1] ?? "",
+          px: Number.parseInt(m[2] ?? "", 10),
+        });
       }
       continue;
     }
 
-    if (section === 'component' && current) {
+    if (section === "component" && current) {
       const intent = line.match(/^\s*intent\s+"([^"]*)"/);
       if (intent) {
         current.intent = intent[1];
@@ -188,30 +197,30 @@ export function parse(source: string): ArrowSystem {
       }
       const variants = line.match(/^\s*variants\s+(.+)$/);
       if (variants) {
-        current.variants = (variants[1] ?? '').trim().split(/\s+/);
+        current.variants = (variants[1] ?? "").trim().split(/\s+/);
         sublist = null;
         continue;
       }
       const maps = line.match(/^\s*maps\s+(.+)$/);
       if (maps) {
-        for (const pair of (maps[1] ?? '').trim().split(/\s+/)) {
-          const [k, v] = pair.split('=');
+        for (const pair of (maps[1] ?? "").trim().split(/\s+/)) {
+          const [k, v] = pair.split("=");
           if (k && v) current.maps[k] = v;
         }
         sublist = null;
         continue;
       }
       if (/^\s*must\s*$/.test(line)) {
-        sublist = 'must';
+        sublist = "must";
         continue;
       }
       if (/^\s*never\s*$/.test(line)) {
-        sublist = 'never';
+        sublist = "never";
         continue;
       }
       const item = line.match(/^\s*-\s*"([^"]*)"/);
       if (item && sublist) {
-        current[sublist].push(item[1] ?? '');
+        current[sublist].push(item[1] ?? "");
         continue;
       }
     }
@@ -221,8 +230,8 @@ export function parse(source: string): ArrowSystem {
 }
 
 function stripComment(line: string): string {
-  const i = line.indexOf('#');
-  return (i === -1 ? line : line.slice(0, i)).replace(/\s+$/, '');
+  const i = line.indexOf("#");
+  return (i === -1 ? line : line.slice(0, i)).replace(/\s+$/, "");
 }
 
 function numbers(s: string): number[] {
@@ -241,15 +250,18 @@ function numbers(s: string): number[] {
 export function flattenTokens(dtcg: unknown): Tokens {
   const out: Tokens = {};
   const walk = (node: unknown, path: string[]): void => {
-    if (node === null || typeof node !== 'object') return;
+    if (node === null || typeof node !== "object") return;
     const obj = node as Record<string, unknown>;
     const leaf = obj.$value ?? obj.value;
-    if (leaf !== undefined && (typeof leaf === 'string' || typeof leaf === 'number')) {
-      out[path.join('.')] = String(leaf);
+    if (
+      leaf !== undefined &&
+      (typeof leaf === "string" || typeof leaf === "number")
+    ) {
+      out[path.join(".")] = String(leaf);
       return;
     }
     for (const [key, child] of Object.entries(obj)) {
-      if (key.startsWith('$')) continue;
+      if (key.startsWith("$")) continue;
       walk(child, [...path, key]);
     }
   };
@@ -258,13 +270,20 @@ export function flattenTokens(dtcg: unknown): Tokens {
 }
 
 /** Resolve a color intent's DTCG ref ("{color.blue.60}") to a value via tokens. */
-export function resolveRef(ref: string, tokens: Tokens | undefined): string | undefined {
-  const path = ref.replace(/[{}]/g, '').trim();
+export function resolveRef(
+  ref: string,
+  tokens: Tokens | undefined,
+): string | undefined {
+  const path = ref.replace(/[{}]/g, "").trim();
   return tokens?.[path];
 }
 
 /** Map a raw color to the nearest semantic intent. Exact (token) match first. */
-export function resolveColor(value: string, system: ArrowSystem, tokens?: Tokens): string | null {
+export function resolveColor(
+  value: string,
+  system: ArrowSystem,
+  tokens?: Tokens,
+): string | null {
   const target = normalizeHex(value);
   for (const c of system.colors) {
     const resolved = resolveRef(c.ref, tokens);
@@ -272,7 +291,8 @@ export function resolveColor(value: string, system: ArrowSystem, tokens?: Tokens
   }
   if (!tokens) {
     const bare = value.trim().toLowerCase();
-    for (const c of system.colors) if (c.ref.toLowerCase().includes(bare)) return `color.${c.name}`;
+    for (const c of system.colors)
+      if (c.ref.toLowerCase().includes(bare)) return `color.${c.name}`;
   }
   return null;
 }
@@ -281,12 +301,12 @@ function normalizeHex(v: string): string {
   const h = v.trim().toLowerCase();
   const m = h.match(/#([0-9a-f]{3,8})/);
   if (!m) return h;
-  let hex = m[1] ?? '';
+  let hex = m[1] ?? "";
   if (hex.length === 3)
     hex = hex
-      .split('')
+      .split("")
       .map((c) => c + c)
-      .join('');
+      .join("");
   return `#${hex}`;
 }
 
@@ -297,46 +317,53 @@ export function compileContext(system: ArrowSystem, tokens?: Tokens): string {
   const out: string[] = [];
   out.push(`# Design system: ${system.name} (v${system.version})`);
   out.push(
-    '',
-    'Generate UI using ONLY these intents, scales, and components. Never use raw values.',
+    "",
+    "Generate UI using ONLY these intents, scales, and components. Never use raw values.",
   );
 
   if (system.colors.length > 0) {
-    out.push('', '## Color intents (use `color.<name>`, never a raw hex)');
+    out.push("", "## Color intents (use `color.<name>`, never a raw hex)");
     for (const c of system.colors) {
       const val = resolveRef(c.ref, tokens);
-      const flags = c.flags.length > 0 ? `  [${c.flags.join(' ')}]` : '';
-      out.push(`- color.${c.name} → ${val ?? c.ref}${c.meaning ? ` — ${c.meaning}` : ''}${flags}`);
+      const flags = c.flags.length > 0 ? `  [${c.flags.join(" ")}]` : "";
+      out.push(
+        `- color.${c.name} → ${val ?? c.ref}${c.meaning ? ` — ${c.meaning}` : ""}${flags}`,
+      );
     }
   }
   if (system.space.length > 0)
     out.push(
-      '',
-      '## Spacing scale (px) — padding/margin/gap/inset must be a member',
-      system.space.join(' '),
+      "",
+      "## Spacing scale (px) — padding/margin/gap/inset must be a member",
+      system.space.join(" "),
     );
   if (system.type.length > 0)
-    out.push('', '## Type scale (px) — font-size must be a member', system.type.join(' '));
+    out.push(
+      "",
+      "## Type scale (px) — font-size must be a member",
+      system.type.join(" "),
+    );
   if (system.radius.length > 0)
     out.push(
-      '',
-      '## Radius (use the name) — border-radius must be one of',
-      system.radius.map((r) => `${r.name} (${r.px})`).join(', '),
+      "",
+      "## Radius (use the name) — border-radius must be one of",
+      system.radius.map((r) => `${r.name} (${r.px})`).join(", "),
     );
   if (system.components.length > 0) {
-    out.push('', '## Components (use these, not raw HTML)');
+    out.push("", "## Components (use these, not raw HTML)");
     for (const c of system.components) {
-      const v = c.variants.length > 0 ? ` variants: ${c.variants.join(', ')}` : '';
-      out.push(`- <${c.name}>${v}${c.intent ? ` — ${c.intent}` : ''}`);
+      const v =
+        c.variants.length > 0 ? ` variants: ${c.variants.join(", ")}` : "";
+      out.push(`- <${c.name}>${v}${c.intent ? ` — ${c.intent}` : ""}`);
       for (const n of c.never) out.push(`    never: ${n}`);
     }
   }
   if (system.rules.length > 0) {
-    out.push('', '## Enforced rules');
+    out.push("", "## Enforced rules");
     for (const r of system.rules)
-      out.push(`- ${r.id}${r.advisory ? ' (advisory)' : ''}: ${r.description}`);
+      out.push(`- ${r.id}${r.advisory ? " (advisory)" : ""}: ${r.description}`);
   }
-  return out.join('\n');
+  return out.join("\n");
 }
 
 /* ─────────────────────────────── masking ────────────────────────────── */
@@ -362,35 +389,36 @@ export interface MaskedSource {
 export function maskSource(code: string): MaskedSource {
   const rules: string[] = [];
   const comments: string[] = [];
-  type State = 'code' | 'line' | 'block' | 'html' | 'single' | 'double' | 'tick';
-  let state: State = 'code';
+  type State =
+    "code" | "line" | "block" | "html" | "single" | "double" | "tick";
+  let state: State = "code";
 
   const push = (ch: string, isComment: boolean): void => {
-    if (ch === '\n') {
-      rules.push('\n');
-      comments.push('\n');
+    if (ch === "\n") {
+      rules.push("\n");
+      comments.push("\n");
       return;
     }
-    rules.push(isComment ? ' ' : ch);
-    comments.push(isComment ? ch : ' ');
+    rules.push(isComment ? " " : ch);
+    comments.push(isComment ? ch : " ");
   };
 
   for (let i = 0; i < code.length; i++) {
     const c = code[i] as string;
     const pair = code.slice(i, i + 2);
 
-    if (state === 'code') {
-      if (pair === '//') {
-        state = 'line';
+    if (state === "code") {
+      if (pair === "//") {
+        state = "line";
         push(c, true);
-      } else if (pair === '/*') {
-        state = 'block';
+      } else if (pair === "/*") {
+        state = "block";
         push(c, true);
-      } else if (code.startsWith('<!--', i)) {
-        state = 'html';
+      } else if (code.startsWith("<!--", i)) {
+        state = "html";
         push(c, true);
-      } else if (c === "'" || c === '"' || c === '`') {
-        state = c === "'" ? 'single' : c === '"' ? 'double' : 'tick';
+      } else if (c === "'" || c === '"' || c === "`") {
+        state = c === "'" ? "single" : c === '"' ? "double" : "tick";
         push(c, false);
       } else {
         push(c, false);
@@ -398,9 +426,9 @@ export function maskSource(code: string): MaskedSource {
       continue;
     }
 
-    if (state === 'line') {
-      if (c === '\n') {
-        state = 'code';
+    if (state === "line") {
+      if (c === "\n") {
+        state = "code";
         push(c, false);
       } else {
         push(c, true);
@@ -408,40 +436,40 @@ export function maskSource(code: string): MaskedSource {
       continue;
     }
 
-    if (state === 'block') {
+    if (state === "block") {
       push(c, true);
-      if (pair === '*/') {
+      if (pair === "*/") {
         push(code[i + 1] as string, true);
         i += 1;
-        state = 'code';
+        state = "code";
       }
       continue;
     }
 
-    if (state === 'html') {
+    if (state === "html") {
       push(c, true);
-      if (code.startsWith('-->', i)) {
+      if (code.startsWith("-->", i)) {
         push(code[i + 1] as string, true);
         push(code[i + 2] as string, true);
         i += 2;
-        state = 'code';
+        state = "code";
       }
       continue;
     }
 
     // string states — string content is code (style values live in strings)
-    const quote = state === 'single' ? "'" : state === 'double' ? '"' : '`';
-    if (c === '\\' && i + 1 < code.length && code[i + 1] !== '\n') {
+    const quote = state === "single" ? "'" : state === "double" ? '"' : "`";
+    if (c === "\\" && i + 1 < code.length && code[i + 1] !== "\n") {
       push(c, false);
       push(code[i + 1] as string, false);
       i += 1;
       continue;
     }
-    if (c === quote || (c === '\n' && state !== 'tick')) state = 'code';
+    if (c === quote || (c === "\n" && state !== "tick")) state = "code";
     push(c, false);
   }
 
-  return { rules: rules.join(''), comments: comments.join('') };
+  return { rules: rules.join(""), comments: comments.join("") };
 }
 
 /* ────────────────────────────── validate ────────────────────────────── */
@@ -449,7 +477,8 @@ export function maskSource(code: string): MaskedSource {
 const HEX = /#[0-9a-fA-F]{3,8}(?![0-9a-fA-F])/g;
 const SPACING =
   /(?:^|[^a-zA-Z])((?:margin|padding|gap|inset)[a-zA-Z]*)\s*:\s*['"]?(\d+)(?:px)?(?![\d.%a-z])/gi;
-const FONT_SIZE = /(?:^|[^a-zA-Z])(font-size|fontSize)\s*:\s*['"]?(\d+)(?:px)?(?![\d.%a-z])/gi;
+const FONT_SIZE =
+  /(?:^|[^a-zA-Z])(font-size|fontSize)\s*:\s*['"]?(\d+)(?:px)?(?![\d.%a-z])/gi;
 const RADIUS_USE =
   /(?:^|[^a-zA-Z])(border-radius|borderRadius)\s*:\s*['"]?(\d+)(?:px)?(?![\d.%a-z])/gi;
 const PRIMARY = /variant\s*=\s*['"]primary['"]/gi;
@@ -463,7 +492,9 @@ export function validate(
   const violations: Violation[] = [];
   const tokens = opts.tokens;
   const radiusPx = new Set(system.radius.map((r) => r.px));
-  const componentTags = new Map(system.components.map((c) => [c.name.toLowerCase(), c.name]));
+  const componentTags = new Map(
+    system.components.map((c) => [c.name.toLowerCase(), c.name]),
+  );
   let primaryCount = 0;
   const masked = maskSource(code);
   const suppress = buildSuppressions(masked.comments);
@@ -472,59 +503,59 @@ export function validate(
     const line = i + 1;
 
     for (const m of text.matchAll(HEX)) {
-      const found = m[0] ?? '';
+      const found = m[0] ?? "";
       const intent = resolveColor(found, system, tokens);
       violations.push({
-        rule: 'no-raw-color',
-        severity: 'error',
+        rule: "no-raw-color",
+        severity: "error",
         line,
         column: (m.index ?? 0) + 1,
         found,
         message: `${found} is a raw color, not on the system.`,
-        suggestion: intent ? `use ${intent}` : 'use a color.* intent',
+        suggestion: intent ? `use ${intent}` : "use a color.* intent",
       });
     }
 
     if (system.space.length > 0)
       for (const m of text.matchAll(SPACING)) {
-        const px = Number.parseInt(m[2] ?? '', 10);
+        const px = Number.parseInt(m[2] ?? "", 10);
         if (!system.space.includes(px))
           violations.push({
-            rule: 'spacing-step',
-            severity: 'error',
+            rule: "spacing-step",
+            severity: "error",
             line,
             column: (m.index ?? 0) + 1,
             found: `${m[1]}: ${px}`,
             message: `${px}px is not on the spacing scale.`,
-            suggestion: `use ${nearest(px, system.space)} (scale: ${system.space.join(', ')})`,
+            suggestion: `use ${nearest(px, system.space)} (scale: ${system.space.join(", ")})`,
           });
       }
 
     if (system.type.length > 0)
       for (const m of text.matchAll(FONT_SIZE)) {
-        const px = Number.parseInt(m[2] ?? '', 10);
+        const px = Number.parseInt(m[2] ?? "", 10);
         if (!system.type.includes(px))
           violations.push({
-            rule: 'type-scale',
-            severity: 'error',
+            rule: "type-scale",
+            severity: "error",
             line,
             column: (m.index ?? 0) + 1,
             found: `${m[1]}: ${px}`,
             message: `${px}px is not on the type scale.`,
-            suggestion: `use ${nearest(px, system.type)} (scale: ${system.type.join(', ')})`,
+            suggestion: `use ${nearest(px, system.type)} (scale: ${system.type.join(", ")})`,
           });
       }
 
     if (radiusPx.size > 0)
       for (const m of text.matchAll(RADIUS_USE)) {
-        const px = Number.parseInt(m[2] ?? '', 10);
+        const px = Number.parseInt(m[2] ?? "", 10);
         if (!radiusPx.has(px)) {
           const near = system.radius.reduce((a, b) =>
             Math.abs(b.px - px) < Math.abs(a.px - px) ? b : a,
           );
           violations.push({
-            rule: 'radius-step',
-            severity: 'error',
+            rule: "radius-step",
+            severity: "error",
             line,
             column: (m.index ?? 0) + 1,
             found: `${m[1]}: ${px}`,
@@ -535,10 +566,10 @@ export function validate(
       }
 
     for (const [tag, name] of componentTags) {
-      for (const m of text.matchAll(new RegExp(`<${tag}\\b`, 'g'))) {
+      for (const m of text.matchAll(new RegExp(`<${tag}\\b`, "g"))) {
         violations.push({
-          rule: 'no-raw-component',
-          severity: 'error',
+          rule: "no-raw-component",
+          severity: "error",
           line,
           column: (m.index ?? 0) + 1,
           found: `<${tag}>`,
@@ -552,30 +583,33 @@ export function validate(
       primaryCount += 1;
       if (primaryCount > 1)
         violations.push({
-          rule: 'action-once',
-          severity: 'advisory',
+          rule: "action-once",
+          severity: "advisory",
           line,
           column: (m.index ?? 0) + 1,
           found: 'variant="primary"',
-          message: 'more than one primary action in this file.',
-          suggestion: 'keep a single primary action; use secondary/ghost for the rest',
+          message: "more than one primary action in this file.",
+          suggestion:
+            "keep a single primary action; use secondary/ghost for the rest",
         });
     }
   });
 
   const overrides = opts.rules ?? {};
-  const declaredAdvisory = new Set(system.rules.filter((r) => r.advisory).map((r) => r.id));
+  const declaredAdvisory = new Set(
+    system.rules.filter((r) => r.advisory).map((r) => r.id),
+  );
   return violations
     .map((v) => {
       const override = overrides[v.rule];
-      const severity: Severity | 'off' =
-        override ?? (declaredAdvisory.has(v.rule) ? 'advisory' : v.severity);
+      const severity: Severity | "off" =
+        override ?? (declaredAdvisory.has(v.rule) ? "advisory" : v.severity);
       return { ...v, severity };
     })
     .filter((v): v is Violation => {
-      if (v.severity === 'off') return false;
+      if (v.severity === "off") return false;
       const s = suppress.get(v.line);
-      return !(s === 'all' || (s !== undefined && s.has(v.rule)));
+      return !(s === "all" || (s !== undefined && s.has(v.rule)));
     })
     .sort((a, b) => a.line - b.line || a.column - b.column);
 }
@@ -585,21 +619,23 @@ export function validate(
  * Takes the comments-only view from `maskSource`, so a disable phrase inside a
  * string literal is structurally invisible here — only real comments count.
  */
-function buildSuppressions(code: string): Map<number, Set<string> | 'all'> {
-  const map = new Map<number, Set<string> | 'all'>();
+function buildSuppressions(code: string): Map<number, Set<string> | "all"> {
+  const map = new Map<number, Set<string> | "all">();
   code.split(/\r?\n/).forEach((text, i) => {
     // the marker prefix is kept as a shape check (comment content only survives)
-    const m = text.match(/(?:\/\/|\/\*|\*|#|<!--)\s*arrow-disable(-next)?-line\b([^\n]*)/);
+    const m = text.match(
+      /(?:\/\/|\/\*|\*|#|<!--)\s*arrow-disable(-next)?-line\b([^\n]*)/,
+    );
     if (!m) return;
     const target = m[1] ? i + 2 : i + 1; // next-line → next (1-based); else this line
-    const tokens = (m[2] ?? '').match(/[\w-]+/g) ?? [];
+    const tokens = (m[2] ?? "").match(/[\w-]+/g) ?? [];
     const known = tokens.filter((t) => RULES.some((r) => r.id === t));
     if (known.length === 0) {
-      map.set(target, 'all'); // bare disable, or only prose → disable the whole line
+      map.set(target, "all"); // bare disable, or only prose → disable the whole line
       return;
     }
     const existing = map.get(target);
-    if (existing === 'all') return;
+    if (existing === "all") return;
     const set = existing ?? new Set<string>();
     for (const r of known) set.add(r);
     map.set(target, set);
@@ -641,43 +677,54 @@ export interface FixResult {
  * (theme token, CSS var) is yours to make. Matches are comment-masked, so
  * commented-out code is never edited.
  */
-export function fix(code: string, system: ArrowSystem, _opts: ValidateOptions = {}): FixResult {
+export function fix(
+  code: string,
+  system: ArrowSystem,
+  _opts: ValidateOptions = {},
+): FixResult {
   const changes: FixChange[] = [];
   const radiusPx = system.radius.map((r) => r.px);
 
   const passes: Array<{ re: RegExp; scale: number[]; rule: string }> = [
-    { re: SPACING, scale: system.space, rule: 'spacing-step' },
-    { re: FONT_SIZE, scale: system.type, rule: 'type-scale' },
-    { re: RADIUS_USE, scale: radiusPx, rule: 'radius-step' },
+    { re: SPACING, scale: system.space, rule: "spacing-step" },
+    { re: FONT_SIZE, scale: system.type, rule: "type-scale" },
+    { re: RADIUS_USE, scale: radiusPx, rule: "radius-step" },
   ];
 
   const outLines = code.split(/\r?\n/);
   const maskedLines = maskSource(code).rules.split(/\r?\n/);
 
   for (let i = 0; i < outLines.length; i++) {
-    let original = outLines[i] ?? '';
-    let masked = maskedLines[i] ?? '';
+    let original = outLines[i] ?? "";
+    let masked = maskedLines[i] ?? "";
 
     for (const { re, scale, rule } of passes) {
       if (scale.length === 0) continue;
       // Splice right-to-left so earlier indices stay valid as lengths change.
       const matches = [...masked.matchAll(re)].reverse();
       for (const m of matches) {
-        const num = m[2] ?? '';
+        const num = m[2] ?? "";
         const px = Number.parseInt(num, 10);
         if (scale.includes(px)) continue;
         const to = nearest(px, scale);
-        const at = (m.index ?? 0) + (m[0] ?? '').lastIndexOf(num);
-        original = original.slice(0, at) + String(to) + original.slice(at + num.length);
-        masked = masked.slice(0, at) + String(to) + masked.slice(at + num.length);
-        changes.push({ line: i + 1, from: `${m[1]}: ${px}`, to: `${m[1]}: ${to}`, rule });
+        const at = (m.index ?? 0) + (m[0] ?? "").lastIndexOf(num);
+        original =
+          original.slice(0, at) + String(to) + original.slice(at + num.length);
+        masked =
+          masked.slice(0, at) + String(to) + masked.slice(at + num.length);
+        changes.push({
+          line: i + 1,
+          from: `${m[1]}: ${px}`,
+          to: `${m[1]}: ${to}`,
+          rule,
+        });
       }
     }
     outLines[i] = original;
   }
 
   changes.sort((a, b) => a.line - b.line);
-  return { output: outLines.join('\n'), changes };
+  return { output: outLines.join("\n"), changes };
 }
 
 /* ───────────────────────────── rule docs ────────────────────────────── */
@@ -691,46 +738,47 @@ export interface RuleDoc {
 
 export const RULES: RuleDoc[] = [
   {
-    id: 'no-raw-color',
-    severity: 'error',
-    summary: 'No hex literals in UI; use a color.* intent.',
-    fix: 'Replace the hex with the matching color intent via your theme (check names it, e.g. color.action). Not auto-fixed: an intent name is not a runnable value, so the token/CSS-var rewrite is yours to make.',
+    id: "no-raw-color",
+    severity: "error",
+    summary: "No hex literals in UI; use a color.* intent.",
+    fix: "Replace the hex with the matching color intent via your theme (check names it, e.g. color.action). Not auto-fixed: an intent name is not a runnable value, so the token/CSS-var rewrite is yours to make.",
   },
   {
-    id: 'spacing-step',
-    severity: 'error',
-    summary: 'padding/margin/gap/inset must be on the space scale.',
-    fix: 'Use the nearest scale step, or add the value to the `space:` scale if it is legitimately new.',
+    id: "spacing-step",
+    severity: "error",
+    summary: "padding/margin/gap/inset must be on the space scale.",
+    fix: "Use the nearest scale step, or add the value to the `space:` scale if it is legitimately new.",
   },
   {
-    id: 'type-scale',
-    severity: 'error',
-    summary: 'font-size must be on the type scale.',
-    fix: 'Use the nearest type-scale step, or extend the `type:` scale.',
+    id: "type-scale",
+    severity: "error",
+    summary: "font-size must be on the type scale.",
+    fix: "Use the nearest type-scale step, or extend the `type:` scale.",
   },
   {
-    id: 'radius-step',
-    severity: 'error',
-    summary: 'border-radius must be a named radius.',
-    fix: 'Use one of the named radii (e.g. radius.md), or add a new named radius.',
+    id: "radius-step",
+    severity: "error",
+    summary: "border-radius must be a named radius.",
+    fix: "Use one of the named radii (e.g. radius.md), or add a new named radius.",
   },
   {
-    id: 'no-raw-component',
-    severity: 'error',
-    summary: 'No raw HTML element that a defined component already covers.',
-    fix: 'Use the component (e.g. <Button> instead of <button>).',
+    id: "no-raw-component",
+    severity: "error",
+    summary: "No raw HTML element that a defined component already covers.",
+    fix: "Use the component (e.g. <Button> instead of <button>).",
   },
   {
-    id: 'action-once',
-    severity: 'advisory',
-    summary: 'At most one primary action per view.',
-    fix: 'Keep a single primary action; demote the rest to secondary or ghost.',
+    id: "action-once",
+    severity: "advisory",
+    summary: "At most one primary action per view.",
+    fix: "Keep a single primary action; demote the rest to secondary or ghost.",
   },
   {
-    id: 'error-intent',
-    severity: 'advisory',
-    summary: 'color.error only on destructive/validation UI (semantic, v0.4 LLM-assisted).',
-    fix: 'Reserve color.error for destructive or validation states.',
+    id: "error-intent",
+    severity: "advisory",
+    summary:
+      "color.error only on destructive/validation UI (semantic, v0.4 LLM-assisted).",
+    fix: "Reserve color.error for destructive or validation states.",
   },
 ];
 
