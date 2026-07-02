@@ -1,0 +1,18 @@
+# dependencies
+node_modules/
+
+# build output (built by `pnpm build`; published from dist at release time)
+dist/
+
+# turborepo
+.turbo/
+
+# logs & editor noise
+*.log
+*.tsbuildinfo
+.DS_Store
+
+# local env
+.env
+.env.*
+!.env.example

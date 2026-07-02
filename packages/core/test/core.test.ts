@@ -117,16 +117,43 @@ test('validate is clean on on-system code', () => {
   assert.equal(validate(code, system, { tokens: TOKENS }).length, 0);
 });
 
-test('fix applies nearest-step and intent autofixes, never guessing', () => {
+test('fix applies nearest-step autofixes and never rewrites colors', () => {
   const r = fix('padding: 10; fontSize: 13; borderRadius: 5;', system);
   assert.match(r.output, /padding: 8/);
   assert.match(r.output, /fontSize: 12/);
   assert.match(r.output, /borderRadius: 4/);
   assert.equal(r.changes.length, 3);
 
+  // Colors are check-only: `color.action` is not a runnable value, so fix must
+  // never splice it into code — even when the token resolves.
   const hexFix = fix('background: "#2b6cff"; color: "#ffffff";', system, { tokens: TOKENS });
-  assert.match(hexFix.output, /color\.action/); // matched token
-  assert.match(hexFix.output, /#ffffff/); // unresolved → left untouched
+  assert.equal(hexFix.changes.length, 0);
+  assert.match(hexFix.output, /#2b6cff/);
+  assert.match(hexFix.output, /#ffffff/);
+});
+
+test('validate ignores commented-out code', () => {
+  assert.equal(validate('// padding: 10', system).length, 0);
+  assert.equal(validate('/* background: "#2b6cff" */', system, { tokens: TOKENS }).length, 0);
+  assert.equal(validate('// note: brand blue was #2b6cff before the refactor', system).length, 0);
+  assert.equal(validate('{/* render a raw <button> here? never */}', system).length, 0);
+});
+
+test('validate still flags style values inside strings', () => {
+  assert.equal(validate("background: '#2b6cff'", system, { tokens: TOKENS }).length, 1);
+  assert.equal(validate('const css = `padding: 10`;', system).length, 1); // template CSS counts
+});
+
+test('fix never edits commented-out code', () => {
+  const r = fix('// padding: 10\npadding: 10', system);
+  assert.equal(r.changes.length, 1);
+  assert.equal(r.changes[0]?.line, 2);
+  assert.match(r.output, /\/\/ padding: 10/);
+  assert.match(r.output, /\npadding: 8/);
+});
+
+test('disable phrase with a marker inside a string is still ignored', () => {
+  assert.equal(validate('const s = "// arrow-disable-line"; padding: 10', system).length, 1);
 });
 
 test('fix targets the value, not a repeated digit in the match boundary', () => {

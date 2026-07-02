@@ -339,6 +339,111 @@ export function compileContext(system: ArrowSystem, tokens?: Tokens): string {
   return out.join('\n');
 }
 
+/* ─────────────────────────────── masking ────────────────────────────── */
+
+export interface MaskedSource {
+  /** The source with comment content blanked to spaces — rules match against this. */
+  rules: string;
+  /** The inverse: only comment content survives — suppressions parse from this. */
+  comments: string;
+}
+
+/**
+ * Split a source file into "code" and "comments" views of identical shape
+ * (every offset, line, and column is preserved; masked chars become spaces).
+ *
+ * Rules must never fire on commented-out code ("brand blue was #2b6cff"), and
+ * `arrow-disable` must never be honored from inside a string literal — one
+ * string-aware pass gives both guarantees. Handles line, block, and HTML
+ * comments, and single-, double-, and backtick-quoted strings with escapes;
+ * an unterminated quote resets at the end
+ * of its line so a stray apostrophe can't swallow the rest of the file.
+ */
+export function maskSource(code: string): MaskedSource {
+  const rules: string[] = [];
+  const comments: string[] = [];
+  type State = 'code' | 'line' | 'block' | 'html' | 'single' | 'double' | 'tick';
+  let state: State = 'code';
+
+  const push = (ch: string, isComment: boolean): void => {
+    if (ch === '\n') {
+      rules.push('\n');
+      comments.push('\n');
+      return;
+    }
+    rules.push(isComment ? ' ' : ch);
+    comments.push(isComment ? ch : ' ');
+  };
+
+  for (let i = 0; i < code.length; i++) {
+    const c = code[i] as string;
+    const pair = code.slice(i, i + 2);
+
+    if (state === 'code') {
+      if (pair === '//') {
+        state = 'line';
+        push(c, true);
+      } else if (pair === '/*') {
+        state = 'block';
+        push(c, true);
+      } else if (code.startsWith('<!--', i)) {
+        state = 'html';
+        push(c, true);
+      } else if (c === "'" || c === '"' || c === '`') {
+        state = c === "'" ? 'single' : c === '"' ? 'double' : 'tick';
+        push(c, false);
+      } else {
+        push(c, false);
+      }
+      continue;
+    }
+
+    if (state === 'line') {
+      if (c === '\n') {
+        state = 'code';
+        push(c, false);
+      } else {
+        push(c, true);
+      }
+      continue;
+    }
+
+    if (state === 'block') {
+      push(c, true);
+      if (pair === '*/') {
+        push(code[i + 1] as string, true);
+        i += 1;
+        state = 'code';
+      }
+      continue;
+    }
+
+    if (state === 'html') {
+      push(c, true);
+      if (code.startsWith('-->', i)) {
+        push(code[i + 1] as string, true);
+        push(code[i + 2] as string, true);
+        i += 2;
+        state = 'code';
+      }
+      continue;
+    }
+
+    // string states — string content is code (style values live in strings)
+    const quote = state === 'single' ? "'" : state === 'double' ? '"' : '`';
+    if (c === '\\' && i + 1 < code.length && code[i + 1] !== '\n') {
+      push(c, false);
+      push(code[i + 1] as string, false);
+      i += 1;
+      continue;
+    }
+    if (c === quote || (c === '\n' && state !== 'tick')) state = 'code';
+    push(c, false);
+  }
+
+  return { rules: rules.join(''), comments: comments.join('') };
+}
+
 /* ────────────────────────────── validate ────────────────────────────── */
 
 const HEX = /#[0-9a-fA-F]{3,8}(?![0-9a-fA-F])/g;
@@ -360,9 +465,10 @@ export function validate(
   const radiusPx = new Set(system.radius.map((r) => r.px));
   const componentTags = new Map(system.components.map((c) => [c.name.toLowerCase(), c.name]));
   let primaryCount = 0;
-  const suppress = buildSuppressions(code);
+  const masked = maskSource(code);
+  const suppress = buildSuppressions(masked.comments);
 
-  code.split(/\r?\n/).forEach((text, i) => {
+  masked.rules.split(/\r?\n/).forEach((text, i) => {
     const line = i + 1;
 
     for (const m of text.matchAll(HEX)) {
@@ -474,11 +580,15 @@ export function validate(
     .sort((a, b) => a.line - b.line || a.column - b.column);
 }
 
-/** Build a map of line-number → suppressed rules (or 'all') from disable-comments. */
+/**
+ * Build a map of line-number → suppressed rules (or 'all') from disable-comments.
+ * Takes the comments-only view from `maskSource`, so a disable phrase inside a
+ * string literal is structurally invisible here — only real comments count.
+ */
 function buildSuppressions(code: string): Map<number, Set<string> | 'all'> {
   const map = new Map<number, Set<string> | 'all'>();
   code.split(/\r?\n/).forEach((text, i) => {
-    // must appear in a comment (// , /* , * , # , <!--) — not in code or strings
+    // the marker prefix is kept as a shape check (comment content only survives)
     const m = text.match(/(?:\/\/|\/\*|\*|#|<!--)\s*arrow-disable(-next)?-line\b([^\n]*)/);
     if (!m) return;
     const target = m[1] ? i + 2 : i + 1; // next-line → next (1-based); else this line
@@ -524,60 +634,50 @@ export interface FixResult {
 }
 
 /**
- * Apply safe, deterministic autofixes: off-scale spacing/type/radius → nearest
- * member; raw hex → matching intent (only when a token matches). Conservative by
- * design — never guesses a color it can't resolve.
+ * Apply safe, deterministic autofixes: off-scale spacing/type/radius → the
+ * nearest scale member. Safe means the output is still runnable code — which is
+ * why colors are NOT rewritten: an intent name like `color.action` is not a
+ * value the runtime understands, so `check` names the intent and the rewrite
+ * (theme token, CSS var) is yours to make. Matches are comment-masked, so
+ * commented-out code is never edited.
  */
-export function fix(code: string, system: ArrowSystem, opts: ValidateOptions = {}): FixResult {
-  const tokens = opts.tokens;
+export function fix(code: string, system: ArrowSystem, _opts: ValidateOptions = {}): FixResult {
   const changes: FixChange[] = [];
   const radiusPx = system.radius.map((r) => r.px);
 
-  const output = code
-    .split(/\r?\n/)
-    .map((text, i) => {
-      const line = i + 1;
-      let next = text;
+  const passes: Array<{ re: RegExp; scale: number[]; rule: string }> = [
+    { re: SPACING, scale: system.space, rule: 'spacing-step' },
+    { re: FONT_SIZE, scale: system.type, rule: 'type-scale' },
+    { re: RADIUS_USE, scale: radiusPx, rule: 'radius-step' },
+  ];
 
-      next = next.replace(SPACING, (whole: string, prop: string, num: string) => {
+  const outLines = code.split(/\r?\n/);
+  const maskedLines = maskSource(code).rules.split(/\r?\n/);
+
+  for (let i = 0; i < outLines.length; i++) {
+    let original = outLines[i] ?? '';
+    let masked = maskedLines[i] ?? '';
+
+    for (const { re, scale, rule } of passes) {
+      if (scale.length === 0) continue;
+      // Splice right-to-left so earlier indices stay valid as lengths change.
+      const matches = [...masked.matchAll(re)].reverse();
+      for (const m of matches) {
+        const num = m[2] ?? '';
         const px = Number.parseInt(num, 10);
-        if (system.space.length === 0 || system.space.includes(px)) return whole;
-        const to = nearest(px, system.space);
-        changes.push({ line, from: `${prop}: ${px}`, to: `${prop}: ${to}`, rule: 'spacing-step' });
-        const at = whole.lastIndexOf(String(px));
-        return whole.slice(0, at) + String(to) + whole.slice(at + String(px).length);
-      });
+        if (scale.includes(px)) continue;
+        const to = nearest(px, scale);
+        const at = (m.index ?? 0) + (m[0] ?? '').lastIndexOf(num);
+        original = original.slice(0, at) + String(to) + original.slice(at + num.length);
+        masked = masked.slice(0, at) + String(to) + masked.slice(at + num.length);
+        changes.push({ line: i + 1, from: `${m[1]}: ${px}`, to: `${m[1]}: ${to}`, rule });
+      }
+    }
+    outLines[i] = original;
+  }
 
-      next = next.replace(FONT_SIZE, (whole: string, prop: string, num: string) => {
-        const px = Number.parseInt(num, 10);
-        if (system.type.length === 0 || system.type.includes(px)) return whole;
-        const to = nearest(px, system.type);
-        changes.push({ line, from: `${prop}: ${px}`, to: `${prop}: ${to}`, rule: 'type-scale' });
-        const at = whole.lastIndexOf(String(px));
-        return whole.slice(0, at) + String(to) + whole.slice(at + String(px).length);
-      });
-
-      next = next.replace(RADIUS_USE, (whole: string, prop: string, num: string) => {
-        const px = Number.parseInt(num, 10);
-        if (radiusPx.length === 0 || radiusPx.includes(px)) return whole;
-        const to = nearest(px, radiusPx);
-        changes.push({ line, from: `${prop}: ${px}`, to: `${prop}: ${to}`, rule: 'radius-step' });
-        const at = whole.lastIndexOf(String(px));
-        return whole.slice(0, at) + String(to) + whole.slice(at + String(px).length);
-      });
-
-      next = next.replace(HEX, (hex: string) => {
-        const intent = resolveColor(hex, system, tokens);
-        if (!intent) return hex; // never guess
-        changes.push({ line, from: hex, to: intent, rule: 'no-raw-color' });
-        return intent;
-      });
-
-      return next;
-    })
-    .join('\n');
-
-  return { output, changes };
+  changes.sort((a, b) => a.line - b.line);
+  return { output: outLines.join('\n'), changes };
 }
 
 /* ───────────────────────────── rule docs ────────────────────────────── */
@@ -594,7 +694,7 @@ export const RULES: RuleDoc[] = [
     id: 'no-raw-color',
     severity: 'error',
     summary: 'No hex literals in UI; use a color.* intent.',
-    fix: 'Replace the hex with the matching color intent (e.g. color.action). `arrow fix` auto-applies when a token matches.',
+    fix: 'Replace the hex with the matching color intent via your theme (check names it, e.g. color.action). Not auto-fixed: an intent name is not a runnable value, so the token/CSS-var rewrite is yours to make.',
   },
   {
     id: 'spacing-step',

@@ -49,7 +49,7 @@ arrow fix "src/**/*.tsx" --dry-run   # preview
 arrow fix "src/**/*.tsx"             # apply
 ```
 
-`fix` only makes deterministic, safe changes (off-scale → nearest step; hex → the matching intent when a token matches). It never guesses a color it can't resolve, and it leaves risky rewrites (like `<button>` → `<Button>`) for you.
+`fix` only makes deterministic, safe changes — off-scale spacing/type/radius snap to the nearest step, and the output is always still-runnable code. Colors and components are deliberately left to you: `check` names the matching intent (`→ use color.action`), but splicing an intent name into a style would break the build, so that rewrite happens in your theme, not by the tool.
 
 ## 5. Give it to your agent
 

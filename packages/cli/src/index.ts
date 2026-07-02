@@ -18,6 +18,7 @@ import {
   type Violation,
   type Severity,
 } from '@arrow71/core';
+import { expandBraces, globToRegExp } from './glob.ts';
 
 /* ─────────────────────────────── args ───────────────────────────────── */
 
@@ -187,19 +188,6 @@ function gitignore(): RegExp[] {
     .map(globToRegExp);
 }
 
-function globToRegExp(glob: string): RegExp {
-  const g = glob.replace(/^\//, '').replace(/\/$/, '');
-  const body = g
-    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-    .replace(/\*\*\//g, 'GLOBSTARSLASH')
-    .replace(/\*\*/g, 'GLOBSTARALL')
-    .replace(/\*/g, '[^/]*')
-    .replace(/\?/g, '[^/]')
-    .replace(/GLOBSTARSLASH/g, '(?:[^/]+/)*')
-    .replace(/GLOBSTARALL/g, '.*');
-  return new RegExp(`(^|/)${body}(/|$)`);
-}
-
 function walk(dir: string, ignores: RegExp[], acc: string[]): void {
   let entries;
   try {
@@ -225,7 +213,7 @@ function walk(dir: string, ignores: RegExp[], acc: string[]): void {
 function collectFiles(patterns: string[]): string[] {
   const ignores = gitignore();
   const found = new Set<string>();
-  for (const p of patterns) {
+  for (const p of patterns.flatMap(expandBraces)) {
     if (existsSync(p) && statSync(p).isFile()) {
       found.add(p);
     } else if (existsSync(p) && statSync(p).isDirectory()) {

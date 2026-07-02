@@ -42,7 +42,7 @@ pnpm demo                # validate a drifting AI snippet against the example sy
 | ---------------------- | -------------------------------------------------------------------- | ------- |
 | `arrow init`           | detect DTCG/Tailwind tokens → starter `.arrow` + `arrow.config.json` | working |
 | `arrow check <glob>`   | validate; human output locally, machine output + exit code for CI    | working |
-| `arrow fix <glob>`     | apply safe autofixes (off-scale → nearest, hex → matching intent)    | working |
+| `arrow fix <glob>`     | apply safe autofixes (off-scale values → nearest scale step)         | working |
 | `arrow baseline`       | snapshot existing violations so `check` reports only new drift       | working |
 | `arrow explain [rule]` | what a rule means + how to fix                                       | working |
 | `arrow context`        | print the compiled agent context                                     | working |

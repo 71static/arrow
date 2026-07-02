@@ -5,15 +5,42 @@ import process from 'node:process';
 
 const jsonPath = process.argv[2];
 const errPath = process.argv[3];
+const exitPath = process.argv[4];
 const failOn = (process.env.FAIL_ON || 'error').toLowerCase();
 
+const checkExit = (() => {
+  try {
+    return Number.parseInt(readFileSync(exitPath, 'utf8').trim(), 10);
+  } catch {
+    return 0; // no exit file (older action.yml) — fall back to JSON-only behavior
+  }
+})();
+
 /** @type {Array<{file:string, v:{rule:string,severity:string,line:number,column:number,found:string,message:string,suggestion?:string}}>} */
-let results = [];
+let results = null;
 try {
   const raw = JSON.parse(readFileSync(jsonPath, 'utf8'));
   if (Array.isArray(raw)) results = raw;
 } catch {
-  // no JSON (e.g. no system configured, or no files matched) — surface stderr below
+  // no parsable JSON — handled below
+}
+
+// The check itself failed to run (exit ≥ 2: no files matched, missing system,
+// bad flags) or produced no JSON. A gate that did not run must NEVER pass —
+// regardless of fail-on — otherwise a config typo silently disables Arrow.
+if (checkExit >= 2 || results === null) {
+  const note = errPath && existsSync(errPath) ? readFileSync(errPath, 'utf8').trim() : '';
+  const reason = note || `arrow check exited ${checkExit} without producing results`;
+  console.log(`::error title=Arrow did not run::${reason.replace(/\r?\n/g, ' — ')}`);
+  const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+  if (summaryPath) {
+    appendFileSync(
+      summaryPath,
+      `## Arrow — design-system drift\n\n**The check did not run.**\n\n> ${reason}\n\nFix the configuration (globs, \`arrow.config.json\`, or the system file) — a gate that does not run cannot pass.\n`,
+    );
+  }
+  console.log(`arrow: check did not run (exit ${checkExit}).`);
+  process.exit(1);
 }
 
 // GitHub workflow-command escaping
@@ -35,7 +62,8 @@ if (summaryPath) {
   const lines = ['## Arrow — design-system drift', ''];
   if (results.length === 0) {
     const note = errPath && existsSync(errPath) ? readFileSync(errPath, 'utf8').trim() : '';
-    lines.push(note ? `> ${note}` : '✓ No violations — output is on-system.');
+    lines.push('✓ No violations — output is on-system.');
+    if (note) lines.push('', `> ${note}`);
   } else {
     const files = new Set(results.map((r) => r.file)).size;
     lines.push(`**${errors} error(s), ${advisories} advisory** across ${files} file(s).`, '');

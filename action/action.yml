@@ -19,7 +19,11 @@ inputs:
     required: false
     default: '.'
   fail-on:
-    description: "Fail the job on: 'error' (default), 'advisory' (any violation), or 'never'."
+    description: >-
+      Fail the job on: 'error' (default), 'advisory' (any violation), or 'never'.
+      Applies to violations only — if the check itself cannot run (no files
+      matched, missing system, bad config) the job always fails, so a broken
+      gate can never pass green.
     required: false
     default: 'error'
 
@@ -35,12 +39,14 @@ runs:
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       run: |
+        ec=0
         npx -y "arrow71@${{ inputs.version }}" check "${{ inputs.globs }}" --json \
-          > "$RUNNER_TEMP/arrow.json" 2> "$RUNNER_TEMP/arrow.err" || true
+          > "$RUNNER_TEMP/arrow.json" 2> "$RUNNER_TEMP/arrow.err" || ec=$?
+        echo "$ec" > "$RUNNER_TEMP/arrow.exit"
 
     - name: Annotate & summarize
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
         FAIL_ON: ${{ inputs.fail-on }}
-      run: node "$GITHUB_ACTION_PATH/annotate.mjs" "$RUNNER_TEMP/arrow.json" "$RUNNER_TEMP/arrow.err"
+      run: node "$GITHUB_ACTION_PATH/annotate.mjs" "$RUNNER_TEMP/arrow.json" "$RUNNER_TEMP/arrow.err" "$RUNNER_TEMP/arrow.exit"

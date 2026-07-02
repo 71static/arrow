@@ -13,7 +13,7 @@ No hex literals in UI — use a `color.*` intent. References like `var(--color-a
 // ✓  background: 'color.action'   (or your themed token)
 ```
 
-`arrow fix` replaces a hex with its matching intent when a DTCG token resolves to it; it never guesses an unknown color.
+`arrow check` names the matching intent when a DTCG token resolves to the hex. `arrow fix` deliberately does **not** rewrite colors — an intent name is not a runnable value; apply it through your theme or CSS variable.
 
 ### `spacing-step`
 
