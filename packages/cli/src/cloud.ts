@@ -334,6 +334,8 @@ export interface IngestPayload {
   repo?: string;
   branch?: string;
   commitSha?: string;
+  /** which tool ran the check (env fingerprint, e.g. "claude-code", "cursor", "github-actions") */
+  agent?: string;
   filesScanned: number;
   errorCount: number;
   advisoryCount: number;

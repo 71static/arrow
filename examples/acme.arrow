@@ -28,3 +28,10 @@ component Button:
     - "use variant, never a raw <button>"
   never
     - "set background to a raw color"
+
+# Where variation is WANTED — constraint without an envelope collapses agents
+# onto the same safe median layout every time.
+vary:
+  - "hero composition — asymmetric splits, oversized type, or full-bleed color fields all belong"
+  - "card density — compact rows and airy grids are both on-brand; match the content's weight"
+  - "section rhythm — alternate tight and breathing vertical space instead of uniform padding"

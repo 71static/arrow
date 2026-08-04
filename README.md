@@ -14,7 +14,15 @@ Arrow sits **on top of W3C DTCG tokens**. DTCG standardises token _values_; Arro
 
 ## Status
 
-**v0.7 · built for the agent loop.** Everything from Phase 1–2 (CLI, full rule catalog, DTCG, MCP server, GitHub Action, baseline mode, disable-comments, per-rule severity, `check --staged`, the **Arrow Cloud client**) plus a release aimed squarely at how AI coding agents actually fail:
+**v0.8 · the envelope release.** Research on 2026 agent workflows names the failure modes: review — not generation — is the bottleneck; reproducibility drops as volume rises; agents outlive their context mid-session; and AI UI collapses to the statistical median ("distributional convergence"). v0.8 answers each inside the system itself:
+
+- **`vary:` — the creative envelope.** The first design-system section that _licenses divergence_ instead of prohibiting it: declared axes where variation is wanted, served to agents with an explicit "converging on one safe pattern is drift too." Constraint alone breeds timidity; the envelope is the anti-slop half of the contract.
+- **`arrow brief --seed`** — a reproducible creative direction derived from the envelope. Same seed, same brief: explore five seeds, pin the winner's number in the PR. Deterministic creativity.
+- **Freshness contract** — the compiled context carries a `system-stamp`; the MCP server remembers what it served and `validate` answers `STALE CONTEXT — re-read` the moment the system changes mid-session. Spec drift becomes a protocol event, not a silent skew.
+- **`arrow decisions`** — the precedent log: every `arrow-disable` + its reason, compiled into auditable institutional memory (and the backlog for evolving the system).
+- **Drift provenance** — `check` fingerprints which tool invoked it (claude-code, cursor, CI, …) in its opt-in analytics, so teams can finally segment drift per assistant.
+
+Previously (v0.7, built for the agent loop): Everything from Phase 1–2 (CLI, full rule catalog, DTCG, MCP server, GitHub Action, baseline mode, disable-comments, per-rule severity, `check --staged`, the **Arrow Cloud client**) plus a release aimed squarely at how AI coding agents actually fail:
 
 - **Near-miss color detection** — `#2b6cfe` one digit off your `#2b6cff` token is a hallucination, not a design decision; `check` measures perceptual distance (ΔE, Lab) and names the token the model meant.
 - **Tailwind arbitrary values** — `p-[13px]`, `text-[15px]`, `rounded-[7px]` (and `rem` forms) are the escape hatch agents reach for; the scale rules now catch them, while theme utilities (`p-4`) stay untouched. `fix` rewrites the px forms.

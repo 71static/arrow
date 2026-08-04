@@ -22,6 +22,7 @@ import {
   compileContext,
   resolveColor,
   flattenTokens,
+  systemStamp,
   VERSION,
   type ArrowSystem,
   type Tokens,
@@ -83,8 +84,17 @@ interface RpcMessage {
 interface Loaded {
   system?: ArrowSystem;
   tokens?: Tokens;
+  stamp?: string;
   error?: string;
 }
+
+/**
+ * The stamp last served via get_design_context. The system reloads per call
+ * (edits are picked up live) — which is exactly how an agent ends up holding a
+ * stale contract mid-session. Remembering what was served lets validate turn
+ * that silent skew into an explicit instruction to re-read.
+ */
+let servedStamp: string | null = null;
 
 function loadSystem(): Loaded {
   let path: string | undefined = process.env.ARROW_SYSTEM;
@@ -107,7 +117,8 @@ function loadSystem(): Loaded {
     };
   if (!existsSync(path)) return { error: `system file not found: ${path}` };
 
-  const system = parse(readFileSync(path, "utf8"));
+  const source = readFileSync(path, "utf8");
+  const system = parse(source);
   let tokens: Tokens | undefined;
   if (system.tokensPath) {
     const tp = join(dirname(path), system.tokensPath);
@@ -119,7 +130,7 @@ function loadSystem(): Loaded {
       }
     }
   }
-  return { system, tokens };
+  return { system, tokens, stamp: systemStamp(source, tokens) };
 }
 
 function send(message: Record<string, unknown>): void {
@@ -139,14 +150,20 @@ function callTool(
   name: string,
   args: Record<string, unknown>,
 ): Record<string, unknown> {
-  const { system, tokens, error } = loadSystem();
+  const { system, tokens, stamp, error } = loadSystem();
   if (!system) return textResult(error ?? "no system loaded", true);
   switch (name) {
     case "get_design_context": {
       const focus = Array.isArray(args.focus)
         ? args.focus.map(String)
         : undefined;
-      return textResult(compileContext(system, tokens, focus ? { focus } : {}));
+      servedStamp = stamp ?? null;
+      return textResult(
+        compileContext(system, tokens, {
+          ...(focus ? { focus } : {}),
+          ...(stamp ? { stamp } : {}),
+        }),
+      );
     }
     case "resolve_color":
       return textResult(
@@ -155,9 +172,16 @@ function callTool(
       );
     case "validate": {
       const v = validate(String(args.code ?? ""), system, { tokens });
-      return textResult(
-        v.length > 0 ? JSON.stringify(v, null, 2) : "0 violations — on-system.",
-      );
+      const body =
+        v.length > 0 ? JSON.stringify(v, null, 2) : "0 violations — on-system.";
+      // Freshness contract: the system changed since this session read it —
+      // say so before the agent trusts either its context or this verdict.
+      if (servedStamp && stamp && servedStamp !== stamp) {
+        return textResult(
+          `⚠ STALE CONTEXT: the design system changed since you read it (stamp ${servedStamp} → ${stamp}). Call get_design_context again before generating more UI; re-validate anything produced meanwhile.\n\n${body}`,
+        );
+      }
+      return textResult(body);
     }
     default:
       return textResult(`unknown tool: ${name}`, true);

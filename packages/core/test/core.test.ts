@@ -9,7 +9,9 @@ import {
   nearestColor,
   flattenTokens,
   explainRule,
+  extractDecisions,
   fingerprintViolation,
+  systemStamp,
   VERSION,
 } from "../src/index.ts";
 
@@ -328,6 +330,62 @@ test("rule why rationale is parsed and served in the context", () => {
     compileContext(sys),
     /spacing-step: stay on the scale — why: AI-edited spacing drifts one px at a time/,
   );
+});
+
+test("vary: parses the creative envelope and compiles it as licensed variation", () => {
+  const sys = parse(
+    `arrow "W" v1\nspace: 0 4 8\nvary:\n  - "hero layouts — asymmetric splits welcome"\n  - "card density — compact and airy both belong"\n`,
+  );
+  assert.deepEqual(sys.vary, [
+    "hero layouts — asymmetric splits welcome",
+    "card density — compact and airy both belong",
+  ]);
+  const ctx = compileContext(sys);
+  assert.match(ctx, /## Creative envelope/);
+  assert.match(ctx, /asymmetric splits welcome/);
+  assert.match(ctx, /Converging every view onto one safe pattern is drift too/);
+  // systems without a vary block get no envelope section
+  assert.doesNotMatch(compileContext(system), /Creative envelope/);
+});
+
+test("systemStamp is stable, order-independent on tokens, and change-sensitive", () => {
+  const a = systemStamp(SRC, TOKENS);
+  assert.match(a, /^[0-9a-f]{8}$/);
+  assert.equal(a, systemStamp(SRC, TOKENS));
+  const reordered = Object.fromEntries(Object.entries(TOKENS).reverse());
+  assert.equal(a, systemStamp(SRC, reordered));
+  assert.notEqual(a, systemStamp(`${SRC} `, TOKENS));
+  assert.notEqual(a, systemStamp(SRC, { ...TOKENS, extra: "#000000" }));
+});
+
+test("compileContext appends the stamp footer when given one", () => {
+  const ctx = compileContext(system, TOKENS, { stamp: "cafe1234" });
+  assert.match(ctx, /system-stamp: cafe1234/);
+  assert.doesNotMatch(compileContext(system, TOKENS), /system-stamp/);
+});
+
+test("extractDecisions collects suppressions with their rationale", () => {
+  const code = [
+    "// arrow-disable-next-line spacing-step (marketing hero breathes wider)",
+    "padding: 10",
+    'const s = "arrow-disable-line not a real comment"; padding: 10',
+    "margin: 7 // arrow-disable-line",
+    "/* arrow-disable-next-line no-raw-color legacy brand asset */",
+    'background: "#123456"',
+  ].join("\n");
+  const d = extractDecisions(code);
+  assert.equal(d.length, 3);
+  assert.deepEqual(d[0], {
+    line: 2,
+    rules: ["spacing-step"],
+    reason: "marketing hero breathes wider",
+  });
+  assert.deepEqual(d[1], { line: 4, rules: [] }); // bare disable, whole line, no prose
+  assert.deepEqual(d[2], {
+    line: 6,
+    rules: ["no-raw-color"],
+    reason: "legacy brand asset",
+  });
 });
 
 test("compileContext focus scopes components and indexes the rest", () => {

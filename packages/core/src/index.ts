@@ -7,7 +7,7 @@
  * testable and embeddable.
  */
 
-export const VERSION = "0.7.0";
+export const VERSION = "0.8.0";
 
 /* ─────────────────────────────── model ──────────────────────────────── */
 
@@ -55,6 +55,13 @@ export interface ArrowSystem {
   radius: RadiusToken[];
   rules: RuleDecl[];
   components: ArrowComponent[];
+  /**
+   * The creative envelope — axes where variation is WANTED, not just allowed.
+   * Every other section constrains; this one licenses divergence, because an
+   * agent given only prohibitions collapses to the statistical median (the
+   * same safe hero, the same three cards). Converging is drift too.
+   */
+  vary: string[];
 }
 
 export interface Violation {
@@ -95,9 +102,10 @@ export function parse(source: string): ArrowSystem {
     radius: [],
     rules: [],
     components: [],
+    vary: [],
   };
 
-  let section: "color" | "component" | "radius" | null = null;
+  let section: "color" | "component" | "radius" | "vary" | null = null;
   let current: ArrowComponent | null = null;
   let sublist: "must" | "never" | null = null;
 
@@ -125,6 +133,11 @@ export function parse(source: string): ArrowSystem {
     }
     if (/^radius:\s*$/.test(line)) {
       section = "radius";
+      sublist = null;
+      continue;
+    }
+    if (/^vary:\s*$/.test(line)) {
+      section = "vary";
       sublist = null;
       continue;
     }
@@ -189,6 +202,12 @@ export function parse(source: string): ArrowSystem {
           px: Number.parseInt(m[2] ?? "", 10),
         });
       }
+      continue;
+    }
+
+    if (section === "vary") {
+      const item = line.match(/^\s*-\s*"([^"]*)"/);
+      if (item && item[1]) system.vary.push(item[1]);
       continue;
     }
 
@@ -398,6 +417,13 @@ export interface CompileOptions {
    * instead of flooding its window with the whole system.
    */
   focus?: string[];
+  /**
+   * Freshness stamp (see `systemStamp`) appended as a footer. The MCP server
+   * serves it with the context and warns on `validate` when the system has
+   * changed since — the context becomes an active invariant, not a snapshot
+   * the agent silently outlives.
+   */
+  stamp?: string;
 }
 
 /** Compile the system into the compact markdown block served to an AI agent. */
@@ -470,7 +496,46 @@ export function compileContext(
         `- ${r.id}${r.advisory ? " (advisory)" : ""}: ${r.description}${r.why ? ` — why: ${r.why}` : ""}`,
       );
   }
+  if (system.vary.length > 0) {
+    out.push(
+      "",
+      "## Creative envelope — vary these deliberately (within the tokens and scales above)",
+    );
+    for (const v of system.vary) out.push(`- ${v}`);
+    out.push(
+      "Converging every view onto one safe pattern is drift too. Pick different points in this envelope across views; the constraints above are the rails, not the destination.",
+    );
+  }
+  if (opts.stamp) {
+    out.push(
+      "",
+      `system-stamp: ${opts.stamp} — if validate reports a different stamp, this context is stale; re-read it before generating more UI.`,
+    );
+  }
   return out.join("\n");
+}
+
+/* ─────────────────────────────── stamp ──────────────────────────────── */
+
+/**
+ * Freshness stamp for a system: FNV-1a over the raw source + tokens. Pure JS
+ * (the engine stays dependency-free and runtime-agnostic); NOT a security
+ * hash — it detects "the system changed under the agent mid-session", the
+ * spec-drift failure where code keeps being generated against a contract that
+ * no longer exists.
+ */
+export function systemStamp(source: string, tokens?: Tokens): string {
+  const material = `${source} ${JSON.stringify(
+    Object.entries(tokens ?? {}).sort(([a], [b]) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    ),
+  )}`;
+  let h = 0x811c9dc5;
+  for (let i = 0; i < material.length; i++) {
+    h ^= material.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, "0");
 }
 
 /* ─────────────────────────────── masking ────────────────────────────── */
@@ -857,6 +922,45 @@ function buildSuppressions(code: string): Map<number, Set<string> | "all"> {
 /** Stable fingerprint for baseline matching — survives line moves (rule + file + found). */
 export function fingerprintViolation(file: string, v: Violation): string {
   return `${v.rule}::${file}::${v.found}`;
+}
+
+/* ───────────────────────────── decisions ────────────────────────────── */
+
+export interface Decision {
+  /** 1-based line the suppression applies to */
+  line: number;
+  /** rule ids it suppresses; empty = the whole line */
+  rules: string[];
+  /** the human rationale left in the comment, if any */
+  reason?: string;
+}
+
+/**
+ * Extract every `arrow-disable` comment as a *decision* — the moment a human
+ * (or an agent with permission) overruled a rule, and why. Scattered through a
+ * codebase these are invisible; collected, they are the team's precedent log:
+ * auditable institutional memory that lives in the code you control, not in an
+ * agent's opaque accumulated context.
+ */
+export function extractDecisions(code: string): Decision[] {
+  const decisions: Decision[] = [];
+  maskSource(code)
+    .comments.split(/\r?\n/)
+    .forEach((text, i) => {
+      const m = text.match(
+        /(?:\/\/|\/\*|\*|#|<!--)\s*arrow-disable(-next)?-line\b([^\n]*)/,
+      );
+      if (!m) return;
+      const line = m[1] ? i + 2 : i + 1;
+      const tail = (m[2] ?? "").replace(/\*\/|-->/g, "");
+      const tokens = tail.match(/[\w-]+/g) ?? [];
+      const rules = tokens.filter((t) => RULES.some((r) => r.id === t));
+      let reason = tail;
+      for (const r of rules) reason = reason.replace(r, " ");
+      reason = reason.replace(/[()]/g, " ").replace(/\s+/g, " ").trim();
+      decisions.push({ line, rules, ...(reason ? { reason } : {}) });
+    });
+  return decisions;
 }
 
 function nearest(value: number, scale: number[]): number {

@@ -1,6 +1,6 @@
 {
   "name": "@arrow71/mcp",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Arrow MCP server — serve the design context to AI agents and validate their output.",
   "license": "Apache-2.0",
   "type": "module",

@@ -1,6 +1,6 @@
 {
   "name": "@arrow71/core",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Arrow engine — parse, compile, and validate .arrow design systems.",
   "license": "Apache-2.0",
   "type": "module",

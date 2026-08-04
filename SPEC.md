@@ -1,4 +1,4 @@
-# Arrow — language specification (v0.5)
+# Arrow — language specification (v0.6)
 
 Arrow is an AI-native design-system language. It encodes a design system's **semantic intent, usage rules, and component grammar** in a form that is readable by humans, compact for an LLM, and deterministic to enforce.
 
@@ -40,12 +40,16 @@ component <Name>:                   # component grammar
     - "<constraint>"
   never
     - "<constraint>"
+
+vary:                               # the creative envelope
+  - "<axis where variation is wanted>"
 ```
 
 - **Intents** map a semantic name to a DTCG value and a one-line meaning. `!`-flags (e.g. `!never-decorative`) annotate intent for humans and future semantic rules.
 - **Scales** (`space`, `type`) are whitespace-separated integers (px). Values used in UI must be members.
 - **Radius** maps names to px; `border-radius` must be a named value.
 - **Rules** are _activated and described_ in the file; their _checks_ are implemented by the engine (like ESLint config vs. plugin). Unknown rule ids are ignored. An optional `why "<rationale>"` tail records the reason the rule exists; it is served verbatim in the compiled agent context — a model that knows _why_ complies instead of routing around the check.
+- **`vary` — the creative envelope.** Every other section constrains; this one licenses divergence. Generative models collapse to the statistical median of their training data (the same hero, the same three cards) — and a purely prohibitive system makes that worse, because timid output never trips a rule. `vary` declares the axes where variation is _wanted_; the compiled context serves them with an explicit instruction that converging on one safe pattern is drift too. `arrow brief --seed <n>` derives a reproducible creative direction from the envelope: same seed, same brief, so exploration is pinnable in a ticket or PR.
 
 ## Compile targets
 
@@ -84,6 +88,10 @@ An Arrow server exposes three tools over stdio (newline-delimited JSON-RPC 2.0):
 | `get_design_context(focus?)` | The compiled agent context. `focus: [component…]` scopes the grammar to the components under edit (the rest collapse to a one-line index) so the context fits the task, not the whole catalog. |
 | `resolve_color(value)`       | The nearest semantic intent for a hex.                                                                                                                                                         |
 | `validate(code)`             | Structured `violations[]` with `{rule, severity, line, column, found, message, suggestion}`.                                                                                                   |
+
+**Freshness contract.** The compiled context carries a `system-stamp` (a pure content hash of source + tokens). The server remembers the stamp it served this session; if the system changes underneath — the file is edited, a new registry version lands — the next `validate` responds with an explicit `STALE CONTEXT` instruction to re-read before generating more UI. The context stops being a snapshot the agent can silently outlive and becomes an active invariant, enforced at the protocol seam rather than by hoping the agent notices.
+
+**Precedent log.** Every `arrow-disable` comment is a recorded decision — who overruled which rule, and why, in code you control. `arrow decisions` compiles them into an auditable report (`--json` for tooling); repeated reasons are the signal that the system itself should evolve (a missing scale step, an over-strict rule).
 
 The intended loop: the agent calls `get_design_context` **before** generating and `validate` **after**; the same engine also runs in CI as a post-hoc gate, so enforcement does not depend on the agent cooperating.
 

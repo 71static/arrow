@@ -17,11 +17,14 @@ import {
   compileContext,
   flattenTokens,
   explainRule,
+  extractDecisions,
   fingerprintViolation,
   resolveRef,
+  systemStamp,
   RULES,
   VERSION,
   type ArrowSystem,
+  type Decision,
   type Tokens,
   type Violation,
   type Severity,
@@ -54,6 +57,7 @@ interface Args {
   tokens?: string;
   json: boolean;
   agent: boolean;
+  seed?: number;
   dryRun: boolean;
   force: boolean;
   staged: boolean;
@@ -88,7 +92,11 @@ function parseArgs(argv: string[]): Args {
     else if (t === "--version" || t === "-v") a.version = true;
     else if (t === "--json") a.json = true;
     else if (t === "--agent") a.agent = true;
-    else if (t === "--dry-run") a.dryRun = true;
+    else if (t === "--seed") {
+      const n = Number.parseInt(argv[++i] ?? "", 10);
+      if (!Number.isFinite(n)) fail("--seed needs an integer");
+      a.seed = n;
+    } else if (t === "--dry-run") a.dryRun = true;
     else if (t === "--force") a.force = true;
     else if (t === "--staged") a.staged = true;
     else if (t === "--no-baseline") a.noBaseline = true;
@@ -122,6 +130,9 @@ usage:
   arrow baseline [files|globs...]                    snapshot existing violations to ignore later
   arrow context [files...]                           print the compiled agent context
                                                      (with files: scoped to the components they use)
+  arrow brief [--seed <n>]                           a seeded, reproducible creative brief from the
+                                                     system's vary: envelope (same seed, same brief)
+  arrow decisions [files|globs...] [--json]          the precedent log: every arrow-disable + reason
   arrow explain [rule]                               explain a rule (or list all)
   arrow mcp [install cursor|claude]                  print or install the MCP server config
   arrow login [--host <url>] [--token <token>]       store an Arrow Cloud token (in ~/.arrow)
@@ -164,6 +175,8 @@ interface Loaded {
   system: ArrowSystem;
   tokens: Tokens | undefined;
   systemPath: string;
+  /** the raw .arrow text — the input to the freshness stamp */
+  source: string;
   rules: Record<string, Severity | "off">;
   /** set when the system was resolved from the registry (drives analytics) */
   remote?: { slug: string; version: string };
@@ -220,6 +233,7 @@ async function loadSystem(
         system: parse(body.arrowSource),
         tokens,
         systemPath: ref,
+        source: body.arrowSource,
         rules: cfg.rules ?? {},
         remote: { slug: body.system, version: body.version },
       };
@@ -233,7 +247,8 @@ async function loadSystem(
   const path = ref;
   if (!existsSync(path)) fail(`system file not found: ${path}`);
 
-  const system = parse(readFileSync(path, "utf8"));
+  const source = readFileSync(path, "utf8");
+  const system = parse(source);
   let tokens: Tokens | undefined;
   if (system.tokensPath) {
     const tokenPath = join(dirname(path), system.tokensPath);
@@ -247,7 +262,7 @@ async function loadSystem(
       err(`arrow: warning — tokens file not found: ${tokenPath}`);
     }
   }
-  return { system, tokens, systemPath: path, rules: cfg.rules ?? {} };
+  return { system, tokens, systemPath: path, source, rules: cfg.rules ?? {} };
 }
 
 /* ───────────────────────── file collection ──────────────────────────── */
@@ -581,6 +596,7 @@ async function maybeIngest(
       ? { systemSlug: loaded.remote.slug, systemVersion: loaded.remote.version }
       : {}),
     ...repoMeta(),
+    agent: detectAgent(),
     filesScanned: stats.files,
     errorCount: errors,
     advisoryCount: advisories,
@@ -588,6 +604,24 @@ async function maybeIngest(
     rules,
   };
   await sendIngest(payload, { host, token });
+}
+
+/**
+ * Which tool invoked this check — env fingerprints only, no code inspection.
+ * Teams run several assistants at once; per-tool drift segmentation ("which
+ * assistant breaks spacing most") needs provenance recorded at the source,
+ * not guessed later from commit forensics. A tool name, never anything more.
+ */
+function detectAgent(): string {
+  const env = process.env;
+  if (env.GITHUB_ACTIONS) return "github-actions";
+  if (env.CLAUDECODE || env.CLAUDE_CODE) return "claude-code";
+  if (env.CURSOR_TRACE_ID || env.CURSOR_AGENT) return "cursor";
+  if (env.CODEX_SANDBOX) return "codex";
+  if (env.AIDER_MODEL) return "aider";
+  if (env.CI) return "ci";
+  if (env.TERM_PROGRAM === "vscode") return "vscode-terminal";
+  return "cli";
 }
 
 async function cmdFix(args: Args): Promise<number> {
@@ -645,7 +679,7 @@ async function cmdBaseline(args: Args): Promise<number> {
 }
 
 async function cmdContext(args: Args): Promise<number> {
-  const { system, tokens } = await loadSystem(args.system, args);
+  const { system, tokens, source } = await loadSystem(args.system, args);
 
   // `arrow context src/Button.tsx` — scope the component grammar to what those
   // files actually reference, so the agent's window holds the relevant slice
@@ -661,9 +695,135 @@ async function cmdContext(args: Args): Promise<number> {
   }
 
   out(
-    compileContext(system, tokens, focus.size > 0 ? { focus: [...focus] } : {}),
+    compileContext(system, tokens, {
+      ...(focus.size > 0 ? { focus: [...focus] } : {}),
+      stamp: systemStamp(source, tokens),
+    }),
   );
   return 0;
+}
+
+/**
+ * The team's precedent log: every `arrow-disable` is a decision someone made
+ * against a rule, with (ideally) a reason. Collected, they are auditable
+ * institutional memory — in code you control, not in an agent's opaque
+ * accumulated context — and the raw material for evolving the system itself:
+ * five suppressions with the same reason are a missing scale step or rule tweak.
+ */
+async function cmdDecisions(args: Args): Promise<number> {
+  const files = collectFiles(
+    args.positionals.length > 0 ? args.positionals : ["."],
+  );
+  if (files.length === 0)
+    fail('no files matched. e.g. `arrow decisions "src/**/*.tsx"`');
+
+  const all: Array<{ file: string; d: Decision }> = [];
+  for (const f of files)
+    for (const d of extractDecisions(readFileSync(f, "utf8")))
+      all.push({ file: f, d });
+
+  if (args.json) {
+    out(JSON.stringify(all, null, 2));
+    return 0;
+  }
+  if (all.length === 0) {
+    out(
+      `arrow: no decisions found in ${files.length} file(s) — nothing has been overruled.`,
+    );
+    return 0;
+  }
+  out(
+    `arrow decisions — ${all.length} recorded overrule(s) in ${files.length} file(s)\n`,
+  );
+  for (const { file, d } of all) {
+    const scope = d.rules.length > 0 ? d.rules.join(", ") : "whole line";
+    out(
+      `  ${`${file}:${d.line}`.padEnd(42)} ${scope.padEnd(18)} ${d.reason ?? "— no reason given"}`,
+    );
+  }
+  const unreasoned = all.filter(({ d }) => !d.reason).length;
+  if (unreasoned > 0)
+    out(
+      `\n${unreasoned} decision(s) carry no reason — future sessions (human or agent) can't learn from them. Add one: // arrow-disable-line <rule> (why)`,
+    );
+  return 0;
+}
+
+/**
+ * A seeded creative brief: one reproducible point inside the system's creative
+ * envelope. Same seed, same brief — exploration you can pin. Generate a few
+ * seeds, compare, keep the winner's seed in the ticket/PR so the direction is
+ * addressable instead of "whatever the model felt like".
+ */
+async function cmdBrief(args: Args): Promise<number> {
+  const { system, tokens, source } = await loadSystem(args.system, args);
+  const seed = args.seed ?? Date.now() % 100_000;
+  const rng = mulberry32(seed);
+  const pick = <T>(arr: T[]): T => arr[Math.floor(rng() * arr.length)] as T;
+
+  const lines: string[] = [];
+  lines.push(
+    `# Creative brief — ${system.name} v${system.version} (seed ${seed})`,
+  );
+  lines.push("");
+
+  if (system.vary.length > 0) {
+    const axes = [...system.vary];
+    const chosen: string[] = [];
+    while (chosen.length < Math.min(2, axes.length)) {
+      const i = Math.floor(rng() * axes.length);
+      chosen.push(...axes.splice(i, 1));
+    }
+    lines.push("Lean into, this time:");
+    for (const c of chosen) lines.push(`- ${c}`);
+  } else {
+    lines.push(
+      "The system declares no `vary:` envelope — every generation will regress toward the safe median. Add one to license variation.",
+    );
+  }
+
+  const accents = system.colors.filter((c) => c.name !== "error");
+  if (accents.length > 0) {
+    const a = pick(accents);
+    const val = resolveRef(a.ref, tokens);
+    lines.push(
+      "",
+      `Palette anchor: color.${a.name}${val ? ` (${val})` : ""} — use it decisively${a.meaning ? `; it means "${a.meaning}"` : ""}.`,
+    );
+  }
+  if (system.space.length >= 4) {
+    const mid = Math.floor(system.space.length / 2);
+    const dense = system.space.slice(1, mid);
+    const airy = system.space.slice(mid);
+    lines.push(
+      `Rhythm: dense zones on ${pick(dense)}px, breathing zones on ${pick(airy)}px — commit to the contrast.`,
+    );
+  }
+  if (system.type.length >= 2) {
+    lines.push(
+      `Type gesture: pair ${system.type[0]}px supporting text with a decisive ${system.type[system.type.length - 1]}px statement where the view earns it.`,
+    );
+  }
+
+  lines.push(
+    "",
+    "Every constraint still applies (`arrow context` is the contract; `arrow check` will hold you to it).",
+    `Reproduce this direction: arrow brief --seed ${seed} · system-stamp: ${systemStamp(source, tokens)}`,
+  );
+  out(lines.join("\n"));
+  return 0;
+}
+
+/** Deterministic PRNG — the whole point of a seeded brief is reproducibility. */
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
 /* ─────────────────────────────── cloud ──────────────────────────────── */
@@ -1184,6 +1344,10 @@ async function main(): Promise<void> {
       return process.exit(await cmdBaseline(args));
     case "context":
       return process.exit(await cmdContext(args));
+    case "brief":
+      return process.exit(await cmdBrief(args));
+    case "decisions":
+      return process.exit(await cmdDecisions(args));
     case "explain":
       return process.exit(cmdExplain(args));
     case "mcp":
