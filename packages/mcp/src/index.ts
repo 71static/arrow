@@ -34,10 +34,17 @@ const TOOLS = [
   {
     name: "get_design_context",
     description:
-      "Return the compiled design-system context (color intents, scales, radius, components, rules). Call this BEFORE generating any UI.",
+      "Return the compiled design-system context (color intents, scales, radius, components, rules). Call this BEFORE generating any UI. Pass `focus` with the component names you are working on to get a smaller, scoped context.",
     inputSchema: {
       type: "object",
-      properties: {},
+      properties: {
+        focus: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "component names to include in full; the rest collapse to a one-line index",
+        },
+      },
       additionalProperties: false,
     },
   },
@@ -135,8 +142,12 @@ function callTool(
   const { system, tokens, error } = loadSystem();
   if (!system) return textResult(error ?? "no system loaded", true);
   switch (name) {
-    case "get_design_context":
-      return textResult(compileContext(system, tokens));
+    case "get_design_context": {
+      const focus = Array.isArray(args.focus)
+        ? args.focus.map(String)
+        : undefined;
+      return textResult(compileContext(system, tokens, focus ? { focus } : {}));
+    }
     case "resolve_color":
       return textResult(
         resolveColor(String(args.value ?? ""), system, tokens) ??

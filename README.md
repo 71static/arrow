@@ -14,7 +14,16 @@ Arrow sits **on top of W3C DTCG tokens**. DTCG standardises token _values_; Arro
 
 ## Status
 
-**v0.6 · Phase 2+.** Everything from Phase 1 (CLI, full rule catalog, DTCG, MCP server) plus the stickiness layer: a **GitHub Action** that annotates PRs and fails on drift, **baseline mode** (enforce new code, ignore existing debt), inline disable-comments, per-rule severity config, `check --staged` for pre-commit hooks, and a VS Code/Cursor extension scaffold — and now the **Arrow Cloud client**: `arrow login` / `arrow publish`, remote `@org/system` resolution with an offline content-hash cache, and opt-in drift analytics. Validation is comment-masked (commented-out code can't trip rules), and a CI check that fails to run always fails the job. pnpm + turborepo. By **71static**.
+**v0.7 · built for the agent loop.** Everything from Phase 1–2 (CLI, full rule catalog, DTCG, MCP server, GitHub Action, baseline mode, disable-comments, per-rule severity, `check --staged`, the **Arrow Cloud client**) plus a release aimed squarely at how AI coding agents actually fail:
+
+- **Near-miss color detection** — `#2b6cfe` one digit off your `#2b6cff` token is a hallucination, not a design decision; `check` measures perceptual distance (ΔE, Lab) and names the token the model meant.
+- **Tailwind arbitrary values** — `p-[13px]`, `text-[15px]`, `rounded-[7px]` (and `rem` forms) are the escape hatch agents reach for; the scale rules now catch them, while theme utilities (`p-4`) stay untouched. `fix` rewrites the px forms.
+- **`unknown-variant`** — `<Button variant="danger">` when the component declares `primary secondary ghost` is an invented API; flagged, with a did-you-mean.
+- **`check --agent`** — violations rendered as a correction protocol for the model itself (numbered fixes + only the system facts it needs); pipe it straight back and the loop closes without a human reformatting errors.
+- **Scoped context** — `arrow context src/Checkout.tsx` (or MCP `get_design_context(focus)`) serves the components that file actually uses instead of the whole catalog; scales/colors/rules always ship.
+- **`why` rationale** — `rule no-raw-color : "…" why "dark mode breaks silently"` rides along in the agent context, because a model that knows why complies instead of routing around the check.
+
+Validation is comment-masked (commented-out code can't trip rules), and a CI check that fails to run always fails the job. pnpm + turborepo. By **71static**.
 
 ## Use it (Node ≥ 22.6)
 

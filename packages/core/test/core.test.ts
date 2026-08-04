@@ -6,6 +6,7 @@ import {
   validate,
   fix,
   resolveColor,
+  nearestColor,
   flattenTokens,
   explainRule,
   fingerprintViolation,
@@ -250,4 +251,95 @@ test("fingerprintViolation is stable across line moves", () => {
     fingerprintViolation("x.tsx", a),
     fingerprintViolation("x.tsx", b),
   );
+});
+
+/* ───────────────────────── agent-loop features ──────────────────────── */
+
+test("nearestColor finds the perceptually closest intent", () => {
+  const near = nearestColor("#2b6cfe", system, TOKENS);
+  assert.equal(near?.intent, "color.action");
+  assert.equal(near?.value, "#2b6cff");
+  assert.ok((near?.deltaE ?? 99) < 3);
+  assert.equal(nearestColor("not-a-color", system, TOKENS), null);
+  assert.equal(nearestColor("#2b6cfe", system, undefined), null);
+});
+
+test("no-raw-color calls out a near-miss as a likely mistyped token", () => {
+  const v = validate('background: "#2b6cfe";', system, { tokens: TOKENS });
+  assert.equal(v.length, 1);
+  assert.match(v[0]?.suggestion ?? "", /color\.action/);
+  assert.match(v[0]?.suggestion ?? "", /likely a mistyped token/);
+});
+
+test("no-raw-color stays generic when nothing is perceptually close", () => {
+  const v = validate('background: "#00ff00";', system, { tokens: TOKENS });
+  assert.equal(v[0]?.suggestion, "use a color.* intent");
+});
+
+test("tailwind arbitrary values are checked against the scales", () => {
+  const spacing = validate('className="p-[13px]"', system);
+  assert.equal(spacing.length, 1);
+  assert.equal(spacing[0]?.rule, "spacing-step");
+  assert.equal(spacing[0]?.found, "p-[13px]");
+  assert.match(spacing[0]?.suggestion ?? "", /p-\[12px\]/);
+
+  assert.equal(validate('className="md:gap-x-[9px]"', system).length, 1); // variant prefix
+  assert.equal(validate('className="p-[8px]"', system).length, 0); // on-scale
+  assert.equal(validate('className="p-4"', system).length, 0); // theme utility, never flagged
+  assert.equal(validate('className="w-[13px]"', system).length, 0); // width is not spacing
+
+  const type = validate('className="text-[0.8125rem]"', system); // 13px
+  assert.equal(type[0]?.rule, "type-scale");
+  assert.match(type[0]?.suggestion ?? "", /text-\[12px\]/);
+
+  const radius = validate('className="rounded-tl-[7px]"', system);
+  assert.equal(radius[0]?.rule, "radius-step");
+  assert.match(radius[0]?.suggestion ?? "", /rounded-tl-\[8px\]/);
+});
+
+test("fix rewrites tailwind px brackets to the nearest step, leaves rem alone", () => {
+  const r = fix('className="p-[13px] rounded-[5px] text-[0.8125rem]"', system);
+  assert.match(r.output, /p-\[12px\]/);
+  assert.match(r.output, /rounded-\[4px\]/);
+  assert.match(r.output, /text-\[0\.8125rem\]/); // flagged by check, not auto-fixed
+  assert.equal(r.changes.length, 2);
+});
+
+test("unknown-variant flags an invented component API", () => {
+  const bad = validate('<Button variant="danger" />', system);
+  assert.equal(bad.length, 1);
+  assert.equal(bad[0]?.rule, "unknown-variant");
+  assert.equal(bad[0]?.found, 'variant="danger"');
+  assert.match(bad[0]?.suggestion ?? "", /declared: primary, secondary, ghost/);
+
+  const typo = validate('<Button variant="pimary" />', system);
+  assert.match(typo[0]?.suggestion ?? "", /did you mean "primary"\?/);
+
+  assert.equal(validate('<Button variant="ghost" />', system).length, 0);
+  assert.equal(validate('<Card variant="weird" />', system).length, 0); // undeclared component
+});
+
+test("rule why rationale is parsed and served in the context", () => {
+  const sys = parse(
+    'arrow "W" v1\nspace: 0 4 8\nrule spacing-step : "stay on the scale" why "AI-edited spacing drifts one px at a time"',
+  );
+  assert.equal(sys.rules[0]?.why, "AI-edited spacing drifts one px at a time");
+  assert.match(
+    compileContext(sys),
+    /spacing-step: stay on the scale — why: AI-edited spacing drifts one px at a time/,
+  );
+});
+
+test("compileContext focus scopes components and indexes the rest", () => {
+  const sys = parse(
+    `arrow "W" v1\nspace: 0 4 8\ncomponent Button:\n  variants primary ghost\ncomponent Card:\n  intent "content container"\n`,
+  );
+  const scoped = compileContext(sys, undefined, { focus: ["button"] });
+  assert.match(scoped, /<Button> variants: primary, ghost/);
+  assert.doesNotMatch(scoped, /content container/);
+  assert.match(scoped, /not detailed here: <Card>/);
+
+  // a focus that matches nothing falls back to the full grammar
+  const fallback = compileContext(sys, undefined, { focus: ["zzz"] });
+  assert.match(fallback, /content container/);
 });

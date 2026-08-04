@@ -7,7 +7,7 @@
  * testable and embeddable.
  */
 
-export const VERSION = "0.6.0";
+export const VERSION = "0.7.0";
 
 /* ─────────────────────────────── model ──────────────────────────────── */
 
@@ -31,6 +31,8 @@ export interface RuleDecl {
   id: string;
   description: string;
   advisory: boolean;
+  /** authored rationale — WHY the rule exists; served to agents so they comply instead of route around */
+  why?: string;
 }
 
 export interface ArrowComponent {
@@ -80,7 +82,8 @@ const HEADER = /^arrow\s+"([^"]+)"\s+v(\S+)/;
 const USES = /^uses\s+tokens\s+"([^"]+)"/;
 const COLOR_LINE = /^\s*(\S+)\s*->\s*(\{[^}]+\}|\S+)\s*:\s*"([^"]*)"\s*(.*)$/;
 const RADIUS_PAIR = /(\w[\w-]*)\s*->\s*(\d+)/g;
-const RULE_LINE = /^rule\s+(\S+)\s*:\s*"([^"]*)"\s*(\(advisory\))?/;
+const RULE_LINE =
+  /^rule\s+(\S+)\s*:\s*"([^"]*)"\s*(\(advisory\))?(?:\s*why\s+"([^"]*)")?/;
 
 export function parse(source: string): ArrowSystem {
   const system: ArrowSystem = {
@@ -145,6 +148,7 @@ export function parse(source: string): ArrowSystem {
         id: rule[1] ?? "",
         description: rule[2] ?? "",
         advisory: Boolean(rule[3]),
+        ...(rule[4] ? { why: rule[4] } : {}),
       });
       section = null;
       continue;
@@ -310,10 +314,98 @@ function normalizeHex(v: string): string {
   return `#${hex}`;
 }
 
+/* ───────────────────────── near-miss colors ─────────────────────────── */
+
+export interface NearestColor {
+  /** semantic intent, e.g. "color.action" */
+  intent: string;
+  /** the intent's resolved token value, e.g. "#2b6cff" */
+  value: string;
+  /** CIE76 ΔE distance in Lab space (0 = identical; ≲ 2.3 is imperceptible) */
+  deltaE: number;
+}
+
+/**
+ * A ΔE at or below this is visually indistinguishable from the token — the
+ * telltale of an AI-hallucinated near-miss (`#2b6cfe` for `#2b6cff`), not a
+ * deliberate new color.
+ */
+export const NEAR_MISS_DELTA_E = 3;
+
+function hexToLab(hex: string): [number, number, number] | null {
+  const m = normalizeHex(hex).match(/^#([0-9a-f]{6})(?:[0-9a-f]{2})?$/);
+  if (!m) return null;
+  const int = Number.parseInt(m[1] ?? "0", 16);
+  const channel = (v: number): number => {
+    const c = v / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  const r = channel((int >> 16) & 255);
+  const g = channel((int >> 8) & 255);
+  const b = channel(int & 255);
+  // sRGB → XYZ (D65), scaled to the reference white
+  const x = (r * 0.4124564 + g * 0.3575761 + b * 0.1804375) / 0.95047;
+  const y = r * 0.2126729 + g * 0.7151522 + b * 0.072175;
+  const z = (r * 0.0193339 + g * 0.119192 + b * 0.9503041) / 1.08883;
+  const f = (t: number): number =>
+    t > 216 / 24389 ? Math.cbrt(t) : (24389 / 27) * t * (1 / 116) + 16 / 116;
+  const [fx, fy, fz] = [f(x), f(y), f(z)];
+  return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+}
+
+/**
+ * The perceptually-nearest color intent for a raw value (CIE76 ΔE in Lab).
+ * Exact matching is `resolveColor`; this is the fuzzy layer that catches
+ * near-misses AI models hallucinate — one hex digit off, an 8-bit rounding
+ * artifact, a re-derived shade. Returns null when tokens are missing or the
+ * value is not a parseable hex.
+ */
+export function nearestColor(
+  value: string,
+  system: ArrowSystem,
+  tokens?: Tokens,
+): NearestColor | null {
+  const lab = hexToLab(value);
+  if (!lab) return null;
+  let best: NearestColor | null = null;
+  for (const c of system.colors) {
+    const resolved = resolveRef(c.ref, tokens);
+    if (!resolved) continue;
+    const other = hexToLab(resolved);
+    if (!other) continue;
+    const d = Math.hypot(
+      lab[0] - other[0],
+      lab[1] - other[1],
+      lab[2] - other[2],
+    );
+    if (!best || d < best.deltaE)
+      best = {
+        intent: `color.${c.name}`,
+        value: normalizeHex(resolved),
+        deltaE: Math.round(d * 10) / 10,
+      };
+  }
+  return best;
+}
+
 /* ────────────────────────────── compile ─────────────────────────────── */
 
+export interface CompileOptions {
+  /**
+   * Component names to include in full (case-insensitive). Others collapse to a
+   * one-line index. Scales, colors, and rules always ship — they are small and
+   * load-bearing. Use this to fit the context to the file an agent is editing
+   * instead of flooding its window with the whole system.
+   */
+  focus?: string[];
+}
+
 /** Compile the system into the compact markdown block served to an AI agent. */
-export function compileContext(system: ArrowSystem, tokens?: Tokens): string {
+export function compileContext(
+  system: ArrowSystem,
+  tokens?: Tokens,
+  opts: CompileOptions = {},
+): string {
   const out: string[] = [];
   out.push(`# Design system: ${system.name} (v${system.version})`);
   out.push(
@@ -350,18 +442,33 @@ export function compileContext(system: ArrowSystem, tokens?: Tokens): string {
       system.radius.map((r) => `${r.name} (${r.px})`).join(", "),
     );
   if (system.components.length > 0) {
+    const focus = new Set(
+      (opts.focus ?? []).map((n) => n.toLowerCase()).filter(Boolean),
+    );
+    const inFocus = (name: string): boolean =>
+      focus.size === 0 || focus.has(name.toLowerCase());
+    const shown = system.components.filter((c) => inFocus(c.name));
+    const elided = system.components.filter((c) => !inFocus(c.name));
+    // An all-miss focus falls back to everything — never serve an empty grammar.
+    const list = shown.length > 0 ? shown : system.components;
     out.push("", "## Components (use these, not raw HTML)");
-    for (const c of system.components) {
+    for (const c of list) {
       const v =
         c.variants.length > 0 ? ` variants: ${c.variants.join(", ")}` : "";
       out.push(`- <${c.name}>${v}${c.intent ? ` — ${c.intent}` : ""}`);
       for (const n of c.never) out.push(`    never: ${n}`);
     }
+    if (shown.length > 0 && elided.length > 0)
+      out.push(
+        `- (also defined, not detailed here: ${elided.map((c) => `<${c.name}>`).join(", ")})`,
+      );
   }
   if (system.rules.length > 0) {
     out.push("", "## Enforced rules");
     for (const r of system.rules)
-      out.push(`- ${r.id}${r.advisory ? " (advisory)" : ""}: ${r.description}`);
+      out.push(
+        `- ${r.id}${r.advisory ? " (advisory)" : ""}: ${r.description}${r.why ? ` — why: ${r.why}` : ""}`,
+      );
   }
   return out.join("\n");
 }
@@ -483,6 +590,41 @@ const RADIUS_USE =
   /(?:^|[^a-zA-Z])(border-radius|borderRadius)\s*:\s*['"]?(\d+)(?:px)?(?![\d.%a-z])/gi;
 const PRIMARY = /variant\s*=\s*['"]primary['"]/gi;
 
+// Tailwind arbitrary values — the escape hatch agents reach for when a scale
+// utility "isn't quite right". `p-4` respects the team's Tailwind theme and is
+// never flagged; `p-[13px]` bypasses it and is exactly Arrow's territory.
+// The leading char class admits variant prefixes (`md:p-[13px]`).
+const TW_SPACING =
+  /(?:^|[\s'"`{:])(-?(?:p|px|py|ps|pe|pt|pr|pb|pl|m|mx|my|ms|me|mt|mr|mb|ml|gap|gap-x|gap-y|space-x|space-y|inset|inset-x|inset-y|top|right|bottom|left)-\[(\d+(?:\.\d+)?)(px|rem)\])/g;
+const TW_TEXT = /(?:^|[\s'"`{:])(text-\[(\d+(?:\.\d+)?)(px|rem)\])/g;
+const TW_RADIUS =
+  /(?:^|[\s'"`{:])(rounded(?:-(?:s|e|ss|se|es|ee|t|r|b|l|tl|tr|br|bl))?-\[(\d+(?:\.\d+)?)(px|rem)\])/g;
+
+function twPx(num: string, unit: string): number {
+  const n = Number.parseFloat(num);
+  return unit === "rem" ? n * 16 : n;
+}
+
+function escapeRe(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function editDistance(a: string, b: string): number {
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++) {
+      row[j] = Math.min(
+        (prev[j] ?? 0) + 1,
+        (row[j - 1] ?? 0) + 1,
+        (prev[j - 1] ?? 0) + (a[i - 1] === b[j - 1] ? 0 : 1),
+      );
+    }
+    prev = row;
+  }
+  return prev[b.length] ?? 0;
+}
+
 /** Validate code against the system. Returns structured violations. */
 export function validate(
   code: string,
@@ -505,6 +647,19 @@ export function validate(
     for (const m of text.matchAll(HEX)) {
       const found = m[0] ?? "";
       const intent = resolveColor(found, system, tokens);
+      let suggestion: string;
+      if (intent) {
+        suggestion = `use ${intent}`;
+      } else {
+        // The fuzzy layer: an AI that hallucinates `#2b6cfe` for `#2b6cff`
+        // produced a mistyped token, not a design decision — say so.
+        const near = nearestColor(found, system, tokens);
+        if (near && near.deltaE <= NEAR_MISS_DELTA_E)
+          suggestion = `use ${near.intent} — ${found} is ΔE ${near.deltaE} from ${near.value}, likely a mistyped token`;
+        else if (near && near.deltaE <= 25)
+          suggestion = `use a color.* intent (nearest: ${near.intent} ${near.value}, ΔE ${near.deltaE})`;
+        else suggestion = "use a color.* intent";
+      }
       violations.push({
         rule: "no-raw-color",
         severity: "error",
@@ -512,7 +667,7 @@ export function validate(
         column: (m.index ?? 0) + 1,
         found,
         message: `${found} is a raw color, not on the system.`,
-        suggestion: intent ? `use ${intent}` : "use a color.* intent",
+        suggestion,
       });
     }
 
@@ -564,6 +719,62 @@ export function validate(
           });
         }
       }
+
+    // Tailwind arbitrary values map onto the same three scale rules.
+    const twPasses: Array<{ re: RegExp; scale: number[]; rule: string }> = [
+      { re: TW_SPACING, scale: system.space, rule: "spacing-step" },
+      { re: TW_TEXT, scale: system.type, rule: "type-scale" },
+      { re: TW_RADIUS, scale: [...radiusPx], rule: "radius-step" },
+    ];
+    for (const { re, scale, rule } of twPasses) {
+      if (scale.length === 0) continue;
+      for (const m of text.matchAll(re)) {
+        const util = m[1] ?? "";
+        const px = twPx(m[2] ?? "", m[3] ?? "px");
+        if (scale.includes(px)) continue;
+        const to = nearest(px, scale);
+        const prefix = util.slice(0, util.indexOf("-["));
+        violations.push({
+          rule,
+          severity: "error",
+          line,
+          column: (m.index ?? 0) + ((m[0]?.length ?? 0) - util.length) + 1,
+          found: util,
+          message: `${util} is an arbitrary value off the ${rule === "type-scale" ? "type" : rule === "radius-step" ? "radius" : "spacing"} scale.`,
+          suggestion: `use ${prefix}-[${to}px] (scale: ${scale.join(", ")})`,
+        });
+      }
+    }
+
+    // Variants are a declared contract; an undeclared one is an invented API —
+    // the classic agent failure of hallucinating props that look plausible.
+    for (const c of system.components) {
+      if (c.variants.length === 0) continue;
+      const re = new RegExp(
+        `<${escapeRe(c.name)}\\b[^>]*?\\bvariant\\s*=\\s*["']([^"']+)["']`,
+        "g",
+      );
+      for (const m of text.matchAll(re)) {
+        const value = m[1] ?? "";
+        if (c.variants.includes(value)) continue;
+        const closest = c.variants.reduce((a, b) =>
+          editDistance(value, b) < editDistance(value, a) ? b : a,
+        );
+        const guess =
+          editDistance(value, closest) <= 2
+            ? `did you mean "${closest}"? `
+            : "";
+        violations.push({
+          rule: "unknown-variant",
+          severity: "error",
+          line,
+          column: (m.index ?? 0) + 1,
+          found: `variant="${value}"`,
+          message: `<${c.name}> has no variant "${value}".`,
+          suggestion: `${guess}declared: ${c.variants.join(", ")}`,
+        });
+      }
+    }
 
     for (const [tag, name] of componentTags) {
       for (const m of text.matchAll(new RegExp(`<${tag}\\b`, "g"))) {
@@ -720,6 +931,39 @@ export function fix(
         });
       }
     }
+
+    // Tailwind arbitrary values: rewrite the bracketed px to the nearest step.
+    // rem inputs are flagged by check but left alone here — rewriting across
+    // units is a judgement call, and fix only makes mechanical ones.
+    const twPasses: Array<{ re: RegExp; scale: number[]; rule: string }> = [
+      { re: TW_SPACING, scale: system.space, rule: "spacing-step" },
+      { re: TW_TEXT, scale: system.type, rule: "type-scale" },
+      { re: TW_RADIUS, scale: radiusPx, rule: "radius-step" },
+    ];
+    for (const { re, scale, rule } of twPasses) {
+      if (scale.length === 0) continue;
+      const matches = [...masked.matchAll(re)].reverse();
+      for (const m of matches) {
+        if ((m[3] ?? "px") !== "px") continue;
+        const num = m[2] ?? "";
+        const px = Number.parseFloat(num);
+        if (scale.includes(px)) continue;
+        const to = nearest(px, scale);
+        const util = m[1] ?? "";
+        const prefix = util.slice(0, util.indexOf("-["));
+        const at = (m.index ?? 0) + (m[0] ?? "").lastIndexOf(`${num}px`);
+        original =
+          original.slice(0, at) + String(to) + original.slice(at + num.length);
+        masked =
+          masked.slice(0, at) + String(to) + masked.slice(at + num.length);
+        changes.push({
+          line: i + 1,
+          from: util,
+          to: `${prefix}-[${to}px]`,
+          rule,
+        });
+      }
+    }
     outLines[i] = original;
   }
 
@@ -746,19 +990,22 @@ export const RULES: RuleDoc[] = [
   {
     id: "spacing-step",
     severity: "error",
-    summary: "padding/margin/gap/inset must be on the space scale.",
-    fix: "Use the nearest scale step, or add the value to the `space:` scale if it is legitimately new.",
+    summary:
+      "padding/margin/gap/inset must be on the space scale — CSS values and Tailwind arbitrary values (p-[13px]) alike.",
+    fix: "Use the nearest scale step (or a scale utility), or add the value to the `space:` scale if it is legitimately new.",
   },
   {
     id: "type-scale",
     severity: "error",
-    summary: "font-size must be on the type scale.",
+    summary:
+      "font-size must be on the type scale — CSS values and Tailwind arbitrary values (text-[15px]) alike.",
     fix: "Use the nearest type-scale step, or extend the `type:` scale.",
   },
   {
     id: "radius-step",
     severity: "error",
-    summary: "border-radius must be a named radius.",
+    summary:
+      "border-radius must be a named radius — CSS values and Tailwind arbitrary values (rounded-[7px]) alike.",
     fix: "Use one of the named radii (e.g. radius.md), or add a new named radius.",
   },
   {
@@ -766,6 +1013,13 @@ export const RULES: RuleDoc[] = [
     severity: "error",
     summary: "No raw HTML element that a defined component already covers.",
     fix: "Use the component (e.g. <Button> instead of <button>).",
+  },
+  {
+    id: "unknown-variant",
+    severity: "error",
+    summary:
+      "A component's variant prop must be one it declares — an undeclared variant is an invented API.",
+    fix: "Use a declared variant (check lists them), or add the new variant to the component block in the .arrow file.",
   },
   {
     id: "action-once",

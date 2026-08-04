@@ -18,6 +18,7 @@ import {
   flattenTokens,
   explainRule,
   fingerprintViolation,
+  resolveRef,
   RULES,
   VERSION,
   type ArrowSystem,
@@ -52,6 +53,7 @@ interface Args {
   tailwind?: string;
   tokens?: string;
   json: boolean;
+  agent: boolean;
   dryRun: boolean;
   force: boolean;
   staged: boolean;
@@ -71,6 +73,7 @@ function parseArgs(argv: string[]): Args {
     command: "",
     positionals: [],
     json: false,
+    agent: false,
     dryRun: false,
     force: false,
     staged: false,
@@ -84,6 +87,7 @@ function parseArgs(argv: string[]): Args {
     if (t === "--help" || t === "-h") a.help = true;
     else if (t === "--version" || t === "-v") a.version = true;
     else if (t === "--json") a.json = true;
+    else if (t === "--agent") a.agent = true;
     else if (t === "--dry-run") a.dryRun = true;
     else if (t === "--force") a.force = true;
     else if (t === "--staged") a.staged = true;
@@ -113,10 +117,11 @@ const HELP = `arrow — keep AI-generated UI on your design system
 usage:
   arrow init [--tokens <dtcg.json>] [--tailwind <config.json>] [--out design.arrow]
                                           generate a starter .arrow + arrow.config.json
-  arrow check <files|globs...> [--json] [--staged]  validate; non-zero exit on errors (CI)
+  arrow check <files|globs...> [--json|--agent] [--staged]  validate; non-zero exit on errors (CI)
   arrow fix   <files|globs...> [--dry-run]          apply safe autofixes
   arrow baseline [files|globs...]                    snapshot existing violations to ignore later
-  arrow context                                      print the compiled agent context
+  arrow context [files...]                           print the compiled agent context
+                                                     (with files: scoped to the components they use)
   arrow explain [rule]                               explain a rule (or list all)
   arrow mcp [install cursor|claude]                  print or install the MCP server config
   arrow login [--host <url>] [--token <token>]       store an Arrow Cloud token (in ~/.arrow)
@@ -127,6 +132,8 @@ usage:
 options:
   --system <ref>      path to the .arrow system, or a registry handle like @org/system
                       (else arrow.config.json → "system")
+  --agent             format check output as corrections for the coding agent
+                      itself — pipe it back into the model that wrote the code
   --staged            check only git-staged files (for pre-commit hooks)
   --no-baseline       ignore .arrow-baseline.json
   --baseline <file>   use a specific baseline file
@@ -413,6 +420,8 @@ async function cmdCheck(args: Args): Promise<number> {
 
   if (args.json) {
     out(JSON.stringify(results, null, 2));
+  } else if (args.agent) {
+    out(renderAgent(results, files.length, suppressed, system, tokens));
   } else if (results.length === 0) {
     const note = suppressed > 0 ? ` (${suppressed} baselined)` : "";
     out(`✓ no violations in ${files.length} file(s) — on-system.${note}`);
@@ -445,6 +454,101 @@ async function cmdCheck(args: Args): Promise<number> {
   await maybeIngest(loaded, args, { files: files.length, results, suppressed });
 
   return results.some((r) => r.v.severity === "error") ? 1 : 0;
+}
+
+/**
+ * Render violations as a correction protocol for the coding agent itself:
+ * imperative, numbered, one line per fix, followed by ONLY the system facts
+ * the violated rules need. Pipe it straight back into the agent that wrote the
+ * code (`arrow check --agent src/ | pbcopy`, a hook, or a CI comment) and the
+ * loop closes without a human reformatting anything.
+ */
+function renderAgent(
+  results: Array<{ file: string; v: Violation }>,
+  fileCount: number,
+  suppressed: number,
+  system: ArrowSystem,
+  tokens: Tokens | undefined,
+): string {
+  if (results.length === 0) {
+    const note = suppressed > 0 ? ` ${suppressed} pre-existing baselined.` : "";
+    return `arrow check: clean — ${fileCount} file(s) on-system. No corrections needed.${note}`;
+  }
+
+  const errors = results.filter((r) => r.v.severity === "error").length;
+  const lines: string[] = [
+    `ARROW CORRECTIONS — ${errors} error(s), ${results.length - errors} advisory across ${fileCount} file(s).`,
+    "Apply every correction below, changing nothing else, then re-run `arrow check`.",
+  ];
+
+  const byFile = new Map<string, Violation[]>();
+  for (const r of results) {
+    const list = byFile.get(r.file) ?? [];
+    list.push(r.v);
+    byFile.set(r.file, list);
+  }
+
+  let n = 0;
+  const violated = new Set<string>();
+  for (const [file, vs] of byFile) {
+    lines.push("", `${file}:`);
+    for (const v of vs) {
+      violated.add(v.rule);
+      n += 1;
+      const tag = v.severity === "advisory" ? " (advisory)" : "";
+      lines.push(
+        `  ${n}. L${v.line} \`${v.found}\` → ${v.suggestion ?? v.message}${tag}`,
+      );
+    }
+  }
+
+  // Minimal system excerpt — only the facts the violated rules reference.
+  const facts: string[] = [];
+  if (violated.has("spacing-step") && system.space.length > 0)
+    facts.push(`space scale (px): ${system.space.join(" ")}`);
+  if (violated.has("type-scale") && system.type.length > 0)
+    facts.push(`type scale (px): ${system.type.join(" ")}`);
+  if (violated.has("radius-step") && system.radius.length > 0)
+    facts.push(
+      `radius: ${system.radius.map((r) => `${r.name}=${r.px}`).join(" ")}`,
+    );
+  if (violated.has("no-raw-color") && system.colors.length > 0)
+    facts.push(
+      `color intents: ${system.colors
+        .map((c) => `color.${c.name}=${resolveRef(c.ref, tokens) ?? c.ref}`)
+        .join(" ")}`,
+    );
+  if (
+    (violated.has("unknown-variant") ||
+      violated.has("no-raw-component") ||
+      violated.has("action-once")) &&
+    system.components.length > 0
+  )
+    facts.push(
+      `components: ${system.components
+        .map(
+          (c) =>
+            `<${c.name}>${c.variants.length > 0 ? ` [${c.variants.join("|")}]` : ""}`,
+        )
+        .join(" ")}`,
+    );
+  if (facts.length > 0)
+    lines.push("", "system constraints:", ...facts.map((f) => `- ${f}`));
+
+  const whys = system.rules.filter((r) => violated.has(r.id) && r.why);
+  if (whys.length > 0)
+    lines.push(
+      "",
+      "why these rules exist:",
+      ...whys.map((r) => `- ${r.id}: ${r.why}`),
+    );
+
+  if (suppressed > 0)
+    lines.push(
+      "",
+      `(${suppressed} pre-existing violation(s) are baselined — leave them.)`,
+    );
+  return lines.join("\n");
 }
 
 async function maybeIngest(
@@ -542,7 +646,23 @@ async function cmdBaseline(args: Args): Promise<number> {
 
 async function cmdContext(args: Args): Promise<number> {
   const { system, tokens } = await loadSystem(args.system, args);
-  out(compileContext(system, tokens));
+
+  // `arrow context src/Button.tsx` — scope the component grammar to what those
+  // files actually reference, so the agent's window holds the relevant slice
+  // instead of the whole catalog. Scales/colors/rules always ship (small).
+  const focus = new Set<string>();
+  for (const f of args.positionals) {
+    if (!existsSync(f) || !statSync(f).isFile()) fail(`file not found: ${f}`);
+    const src = readFileSync(f, "utf8");
+    for (const c of system.components) {
+      const safe = c.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      if (new RegExp(`\\b${safe}\\b`).test(src)) focus.add(c.name);
+    }
+  }
+
+  out(
+    compileContext(system, tokens, focus.size > 0 ? { focus: [...focus] } : {}),
+  );
   return 0;
 }
 

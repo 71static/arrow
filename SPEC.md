@@ -1,4 +1,4 @@
-# Arrow — language specification (v0.4)
+# Arrow — language specification (v0.5)
 
 Arrow is an AI-native design-system language. It encodes a design system's **semantic intent, usage rules, and component grammar** in a form that is readable by humans, compact for an LLM, and deterministic to enforce.
 
@@ -30,7 +30,7 @@ type:  <n> <n> …                    # type scale (px)
 radius:                             # named radii
   <name> -> <px>   <name> -> <px>
 
-rule <id> : "<description>"  [(advisory)]   # activate a guardrail
+rule <id> : "<description>"  [(advisory)]  [why "<rationale>"]   # activate a guardrail
 
 component <Name>:                   # component grammar
   intent   "<what it is for>"
@@ -45,7 +45,7 @@ component <Name>:                   # component grammar
 - **Intents** map a semantic name to a DTCG value and a one-line meaning. `!`-flags (e.g. `!never-decorative`) annotate intent for humans and future semantic rules.
 - **Scales** (`space`, `type`) are whitespace-separated integers (px). Values used in UI must be members.
 - **Radius** maps names to px; `border-radius` must be a named value.
-- **Rules** are _activated and described_ in the file; their _checks_ are implemented by the engine (like ESLint config vs. plugin). Unknown rule ids are ignored.
+- **Rules** are _activated and described_ in the file; their _checks_ are implemented by the engine (like ESLint config vs. plugin). Unknown rule ids are ignored. An optional `why "<rationale>"` tail records the reason the rule exists; it is served verbatim in the compiled agent context — a model that knows _why_ complies instead of routing around the check.
 
 ## Compile targets
 
@@ -55,7 +55,7 @@ component <Name>:                   # component grammar
 | **DTCG export**              | 🔜      | Round-trip the value layer back to standard tokens.             |
 | **CSS variables / TS theme** | 🔜      | Emit `--color-*`, `--space-*` for the runtime.                  |
 
-## Rule catalog (v0.4)
+## Rule catalog (v0.5)
 
 | Rule               | Severity | Checks                                                                    |
 | ------------------ | -------- | ------------------------------------------------------------------------- |
@@ -64,20 +64,26 @@ component <Name>:                   # component grammar
 | `type-scale`       | error    | `font-size` must be on the `type` scale.                                  |
 | `radius-step`      | error    | `border-radius` must be a named `radius`.                                 |
 | `no-raw-component` | error    | No raw HTML element that a defined component already covers.              |
+| `unknown-variant`  | error    | A component's `variant` prop must be one it declares.                     |
 | `action-once`      | advisory | At most one primary action per view.                                      |
 | `error-intent`     | advisory | `color.error` only on destructive/validation UI (semantic; LLM-assisted). |
 
 References (`var(--space-12)`, `theme(space.4)`, `color.action`, `tokens.*`) are recognised as on-system and never flagged.
 
+Two behaviors aimed at how AI agents actually miss:
+
+- **Tailwind arbitrary values** are enforced by the scale rules alongside CSS declarations: `p-[13px]`, `md:gap-x-[9px]`, `text-[0.8125rem]` (`rem` converts at 16px), `rounded-[7px]`. Theme utilities (`p-4`) are never flagged — they respect the team's Tailwind theme; the bracket syntax is the escape hatch that bypasses it.
+- **Near-miss colors:** a hex within ΔE ≤ 3 (CIE76, Lab) of a token is visually indistinguishable from it — the fingerprint of a model hallucinating `#2b6cfe` for `#2b6cff`. `check` names the intended token and says so, instead of issuing a generic "use an intent".
+
 ## MCP interface
 
 An Arrow server exposes three tools over stdio (newline-delimited JSON-RPC 2.0):
 
-| Tool                   | Returns                                                                                      |
-| ---------------------- | -------------------------------------------------------------------------------------------- |
-| `get_design_context()` | The compiled agent context (intents + scales + radius + components + rules).                 |
-| `resolve_color(value)` | The nearest semantic intent for a hex.                                                       |
-| `validate(code)`       | Structured `violations[]` with `{rule, severity, line, column, found, message, suggestion}`. |
+| Tool                         | Returns                                                                                                                                                                                        |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_design_context(focus?)` | The compiled agent context. `focus: [component…]` scopes the grammar to the components under edit (the rest collapse to a one-line index) so the context fits the task, not the whole catalog. |
+| `resolve_color(value)`       | The nearest semantic intent for a hex.                                                                                                                                                         |
+| `validate(code)`             | Structured `violations[]` with `{rule, severity, line, column, found, message, suggestion}`.                                                                                                   |
 
 The intended loop: the agent calls `get_design_context` **before** generating and `validate` **after**; the same engine also runs in CI as a post-hoc gate, so enforcement does not depend on the agent cooperating.
 
